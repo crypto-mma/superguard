@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildRulerSegments, computeMarkerPct } from '../../components/riskStyles';
+import {
+  DARK_TIER_THEME,
+  LIGHT_TIER_THEME,
+  buildRulerSegments,
+  computeMarkerPct,
+} from '../../components/riskStyles';
 import { getCopy } from '../i18n';
 import { MARKET_BY_ID, computeMorphoLif, getDefaultTargetHf } from '../markets';
-import { analyzePosition, formatPenaltyRate, normalCdf } from '../math';
+import { analyzePosition, formatPenaltyRate, formatProbPct, normalCdf } from '../math';
 import {
   DEFAULT_STATE,
   parseStateFromSearch,
@@ -372,5 +377,101 @@ describe('Copy, i18n, and penalty formatting', () => {
     expect(en.volAssumptionLine('normal', true, 6)).toBe('Correlated pair volatility (6%)');
     expect(en.cardVolChip('normal', false, 50)).toBe('Normal vol 50%');
     expect(en.cardVolChip('normal', true, 6)).toBe('Pair vol 6%');
+  });
+
+  it('unifies headline tier, 20-day display tier, and overall risk tier at HF 1.21 Normal 50%', () => {
+    const result = analyzePosition({
+      market: MARKET_BY_ID['tydro-kbtc-usdc'],
+      collateralUsd: 10000,
+      debtUsd: 7200,
+      volRegime: 'normal',
+      targetHf: 1.45,
+    });
+
+    expect(result.hf).toBeCloseTo(1.2083, 4);
+    expect(result.riskTier).toBe('high');
+    expect(result.riskTier20d).toBe(result.riskTier);
+    expect(result.riskTier5d).toBe('low');
+
+    const en = getCopy('en');
+    const ko = getCopy('ko');
+    const enVerdict = en.verdictParts({
+      hfText: result.hf.toFixed(2),
+      p20dText: formatProbPct(result.p20d, result.isZeroDebt),
+      tier: result.riskTier,
+      isZeroDebt: result.isZeroDebt,
+      isLiquidatable: result.isLiquidatable,
+    });
+    const koVerdict = ko.verdictParts({
+      hfText: result.hf.toFixed(2),
+      p20dText: formatProbPct(result.p20d, result.isZeroDebt),
+      tier: result.riskTier,
+      isZeroDebt: result.isZeroDebt,
+      isLiquidatable: result.isLiquidatable,
+    });
+
+    expect(enVerdict.tierSuffix).toBe(`(${en.riskTierWord[result.riskTier20d]})`);
+    expect(enVerdict.tierSuffix).toBe('(High)');
+    expect(koVerdict.tierSuffix).toBe(`(${ko.riskTierWord[result.riskTier20d]})`);
+    expect(koVerdict.tierSuffix).toBe('(높음)');
+    expect(LIGHT_TIER_THEME[result.riskTier20d]).toEqual(LIGHT_TIER_THEME[result.riskTier]);
+    expect(DARK_TIER_THEME[result.riskTier20d]).toEqual(DARK_TIER_THEME[result.riskTier]);
+  });
+
+  it('formats sub-0.1% liquidation probabilities as <0.1% and zero-debt/exact-zero as 0%', () => {
+    expect(formatProbPct(0, true)).toBe('0%');
+    expect(formatProbPct(0, false)).toBe('0%');
+    expect(formatProbPct(0.0001, true)).toBe('0%');
+    expect(formatProbPct(Number.MIN_VALUE, false)).toBe('<0.1%');
+    expect(formatProbPct(1e-8, false)).toBe('<0.1%');
+    expect(formatProbPct(0.00049, false)).toBe('<0.1%');
+    expect(formatProbPct(0.0005, false)).toBe('0.1%');
+    expect(formatProbPct(0.00794, false)).toBe('0.8%');
+    expect(formatProbPct(0.1843, false)).toBe('18.4%');
+    expect(formatProbPct(0.9995, false)).toBe('100%');
+    expect(formatProbPct(1, false)).toBe('100%');
+
+    const eModeSafe = analyzePosition({
+      market: MARKET_BY_ID['tydro-weeth-weth'],
+      collateralUsd: 10000,
+      debtUsd: 7200,
+      volRegime: 'normal',
+    });
+    expect(eModeSafe.isAtOrAboveTarget).toBe(true);
+    expect(eModeSafe.p5d).toBeGreaterThan(0);
+    expect(eModeSafe.p20d).toBeGreaterThan(0);
+    expect(formatProbPct(eModeSafe.p5d, eModeSafe.isZeroDebt)).toBe('<0.1%');
+    expect(formatProbPct(eModeSafe.p20d, eModeSafe.isZeroDebt)).toBe('<0.1%');
+
+    const zeroDebt = analyzePosition({
+      market: MARKET_BY_ID['tydro-kbtc-usdc'],
+      collateralUsd: 10000,
+      debtUsd: 0,
+      volRegime: 'normal',
+    });
+    expect(formatProbPct(zeroDebt.p5d, zeroDebt.isZeroDebt)).toBe('0%');
+    expect(formatProbPct(zeroDebt.p20d, zeroDebt.isZeroDebt)).toBe('0%');
+    expect(
+      getCopy('en').verdictParts({
+        hfText: 'Safe',
+        p20dText: formatProbPct(zeroDebt.p20d, zeroDebt.isZeroDebt),
+        tier: zeroDebt.riskTier,
+        isZeroDebt: true,
+        isLiquidatable: false,
+      }).lead,
+    ).toContain('0%');
+  });
+
+  it('uses simplified Model estimate footer copy while keeping Fable 5.2 inside calculation disclosure', () => {
+    const en = getCopy('en');
+    const ko = getCopy('ko');
+
+    expect(en.disclaimerLine).toContain('Model estimate');
+    expect(en.disclaimerLine).not.toContain('Fable 5.2');
+    expect(ko.disclaimerLine).toContain('모델 추정');
+    expect(ko.disclaimerLine).not.toContain('Fable 5.2');
+
+    expect(en.calcProbLine(50)).toContain('Fable 5.2');
+    expect(ko.calcProbLine(50)).toContain('Fable 5.2');
   });
 });

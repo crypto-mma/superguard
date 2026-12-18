@@ -37,11 +37,11 @@ const BGK_CONSTANT = 0.5826;
 const TAIL_MULTIPLIER = 1.12;
 
 /**
- * Error function approximation (Abramowitz & Stegun 7.1.26, max error 1.5e-7).
+ * Complementary error function approximation for x >= 0
+ * (Abramowitz & Stegun 7.1.26, max error 1.5e-7).
+ * Computing erfc directly avoids catastrophic cancellation in the far tail.
  */
-export function erf(x: number): number {
-  const sign = x < 0 ? -1 : 1;
-  const absX = Math.abs(x);
+function erfcPositive(absX: number): number {
   const a1 = 0.254829592;
   const a2 = -0.284496736;
   const a3 = 1.421413741;
@@ -51,15 +51,25 @@ export function erf(x: number): number {
 
   const t = 1 / (1 + p * absX);
   const poly = ((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t;
-  const y = 1 - poly * Math.exp(-absX * absX);
-  return sign * y;
+  return poly * Math.exp(-absX * absX);
+}
+
+/**
+ * Error function approximation (Abramowitz & Stegun 7.1.26, max error 1.5e-7).
+ */
+export function erf(x: number): number {
+  if (x === 0) return 0;
+  const sign = x < 0 ? -1 : 1;
+  return sign * (1 - erfcPositive(Math.abs(x)));
 }
 
 /**
  * Standard normal cumulative distribution function Phi(x).
  */
 export function normalCdf(x: number): number {
-  return 0.5 * (1 + erf(x / Math.SQRT2));
+  if (x === 0) return 0.5;
+  const tail = 0.5 * erfcPositive(Math.abs(x) / Math.SQRT2);
+  return x < 0 ? tail : 1 - tail;
 }
 
 /**
@@ -71,10 +81,13 @@ export function computeLiquidationProb(
   horizonDays: number,
 ): number {
   if (bEff <= 0) return 1;
-  if (sigmaAnn <= 0) return 0;
+  if (!Number.isFinite(bEff) || sigmaAnn <= 0) return 0;
   const denom = sigmaAnn * Math.sqrt(horizonDays / 365) * TAIL_MULTIPLIER;
   if (denom <= 0) return 0;
-  return Math.min(1, Math.max(0, 2 * normalCdf(-bEff / denom)));
+  const prob = 2 * normalCdf(-bEff / denom);
+  // Any finite positive barrier with positive volatility has strictly non-zero tail risk.
+  if (prob <= 0) return Number.MIN_VALUE;
+  return Math.min(1, prob);
 }
 
 export function classifyRiskTier(params: {
@@ -100,29 +113,21 @@ export function classifyRiskTier(params: {
   return 'low';
 }
 
-function classifyHorizonTier(params: {
+function classify5dTier(params: {
   prob: number;
-  horizon: 5 | 20;
   isEMode: boolean;
   overallTier: RiskTier;
   isLiquidatable: boolean;
   isZeroDebt: boolean;
 }): RiskTier {
-  const { prob, horizon, isEMode, overallTier, isLiquidatable, isZeroDebt } = params;
+  const { prob, isEMode, overallTier, isLiquidatable, isZeroDebt } = params;
   if (isZeroDebt) return 'low';
   if (isLiquidatable) return 'critical';
   if (isEMode) return overallTier;
 
-  if (horizon === 5) {
-    if (prob >= 0.15) return 'critical';
-    if (prob >= 0.05) return 'high';
-    if (prob >= 0.02) return 'moderate';
-    return 'low';
-  }
-
-  if (prob >= 0.5) return 'critical';
-  if (prob >= 0.25) return 'high';
-  if (prob >= 0.1) return 'moderate';
+  if (prob >= 0.15) return 'critical';
+  if (prob >= 0.05) return 'high';
+  if (prob >= 0.02) return 'moderate';
   return 'low';
 }
 
@@ -194,22 +199,15 @@ export function analyzePosition(input: PositionInput): PositionAnalysis {
     isEMode: market.isEMode,
     isZeroDebt: false,
   });
-  const riskTier5d = classifyHorizonTier({
+  const riskTier5d = classify5dTier({
     prob: p5d,
-    horizon: 5,
     isEMode: market.isEMode,
     overallTier: riskTier,
     isLiquidatable,
     isZeroDebt: false,
   });
-  const riskTier20d = classifyHorizonTier({
-    prob: p20d,
-    horizon: 20,
-    isEMode: market.isEMode,
-    overallTier: riskTier,
-    isLiquidatable,
-    isZeroDebt: false,
-  });
+  // Unify 20-day risk tier with overall risk tier so headline, badge, and ink always match.
+  const riskTier20d: RiskTier = riskTier;
 
   const isAtOrAboveTarget = hf >= targetHf;
   const repayUsd = Math.max(0, debtUsd - (collateralUsd * market.lt) / targetHf);
@@ -251,6 +249,14 @@ export function formatPct(fraction: number, decimals = 1): string {
   if (clamped >= 99.95 && clamped < 100) return '100%';
   if (clamped === 100) return '100%';
   return `${clamped.toFixed(decimals)}%`;
+}
+
+export function formatProbPct(prob: number, isZeroDebt = false): string {
+  if (isZeroDebt || !Number.isFinite(prob) || prob <= 0) return '0%';
+  if (prob < 0.0005) return '<0.1%';
+  const clamped = Math.min(100, prob * 100);
+  if (clamped >= 99.95) return '100%';
+  return `${clamped.toFixed(1)}%`;
 }
 
 export function formatHf(hf: number): string {

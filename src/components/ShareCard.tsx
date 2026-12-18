@@ -4,6 +4,7 @@ import { SNAPSHOT_DATE, type MarketConfig, type VolRegime } from '../lib/markets
 import {
   formatHf,
   formatPct,
+  formatProbPct,
   formatUsd,
   type PositionAnalysis,
   type RiskTier,
@@ -44,7 +45,8 @@ export const ShareCard = forwardRef<HTMLDivElement, ShareCardProps>(
     const markerPct = computeMarkerPct(analysis.hf, analysis.targetHf, analysis.isZeroDebt);
 
     const hfDisplay = formatHf(analysis.hf);
-    const p20dDisplay = formatPct(analysis.p20d, 1);
+    const p5dDisplay = formatProbPct(analysis.p5d, analysis.isZeroDebt);
+    const p20dDisplay = formatProbPct(analysis.p20d, analysis.isZeroDebt);
     const bufferDisplay = formatPct(analysis.dLiq, 1);
     const targetDisplay = analysis.targetHf.toFixed(2);
     const lessCapRounded = Math.round(analysis.lessCapPct);
@@ -336,7 +338,7 @@ export const ShareCard = forwardRef<HTMLDivElement, ShareCardProps>(
                     color: tier5dTheme.text,
                   }}
                 >
-                  {formatPct(analysis.p5d, 1)}
+                  {p5dDisplay}
                 </div>
               </div>
 
@@ -367,7 +369,7 @@ export const ShareCard = forwardRef<HTMLDivElement, ShareCardProps>(
                     color: tier20dTheme.text,
                   }}
                 >
-                  {formatPct(analysis.p20d, 1)}
+                  {p20dDisplay}
                 </div>
               </div>
             </div>

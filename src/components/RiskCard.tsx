@@ -1,6 +1,12 @@
 import type { CopySet } from '../lib/i18n';
 import type { MarketConfig, VolRegime } from '../lib/markets';
-import { formatHf, formatPct, type PositionAnalysis, type RiskTier } from '../lib/math';
+import {
+  formatHf,
+  formatPct,
+  formatProbPct,
+  type PositionAnalysis,
+  type RiskTier,
+} from '../lib/math';
 import {
   LIGHT_TIER_THEME,
   buildRulerSegments,
@@ -30,7 +36,8 @@ export function RiskCard({ market, volRegime, analysis, copy }: RiskCardProps) {
   const markerPct = computeMarkerPct(analysis.hf, analysis.targetHf, analysis.isZeroDebt);
 
   const hfDisplay = formatHf(analysis.hf);
-  const p20dDisplay = formatPct(analysis.p20d, 1);
+  const p5dDisplay = formatProbPct(analysis.p5d, analysis.isZeroDebt);
+  const p20dDisplay = formatProbPct(analysis.p20d, analysis.isZeroDebt);
   const bufferDisplay = formatPct(analysis.dLiq, 1);
   const sigmaPct = Math.round(analysis.sigmaAnn * 100);
   const verdict = copy.verdictParts({
@@ -134,7 +141,7 @@ export function RiskCard({ market, volRegime, analysis, copy }: RiskCardProps) {
               className="text-[28px] font-bold leading-tight tracking-[-0.02em] tabular-nums"
               style={{ color: tier5dTheme.text }}
             >
-              {formatPct(analysis.p5d, 1)}
+              {p5dDisplay}
             </span>
             <span
               className="rounded-full px-2.5 py-0.5 text-[12px] font-semibold"
@@ -157,7 +164,7 @@ export function RiskCard({ market, volRegime, analysis, copy }: RiskCardProps) {
               className="text-[28px] font-bold leading-tight tracking-[-0.02em] tabular-nums"
               style={{ color: tier20dTheme.text }}
             >
-              {formatPct(analysis.p20d, 1)}
+              {p20dDisplay}
             </span>
             <span
               className="rounded-full px-2.5 py-0.5 text-[12px] font-semibold"

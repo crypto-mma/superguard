@@ -99,94 +99,90 @@ export function DefenseCard({
         )}
       </div>
 
-      {analysis.isAtOrAboveTarget && (
+      {analysis.isAtOrAboveTarget ? (
         <div className="rounded-xl border border-[#087A52]/20 bg-[#087A52]/5 px-3.5 py-2.5 text-[13px] font-medium text-[#087A52]">
           {copy.alreadyAboveTarget(targetDisplay)}
         </div>
-      )}
-
-      {/* Two Side-by-Side Comparison Option Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {/* Option A: Repay Debt */}
-        <div
-          className={`flex flex-col justify-between rounded-xl bg-white p-4 ${
-            analysis.isAtOrAboveTarget
-              ? 'border border-[#E5E8EB]'
-              : 'border-2 border-[#3A4BE0]'
-          }`}
-        >
-          <div>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-1.5">
-              <span className="text-[15px] font-semibold text-[#191F28]">
-                {copy.repayTitle}
-              </span>
+      ) : (
+        <>
+          {/* Two Side-by-Side Comparison Option Cards */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Option A: Repay Debt */}
+            <div className="flex flex-col justify-between rounded-xl border-2 border-[#3A4BE0] bg-white p-4">
+              <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[15px] font-semibold text-[#191F28]">
+                    {copy.repayTitle}
+                  </span>
+                </div>
+                <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                  <span className="text-[28px] font-bold leading-tight tracking-[-0.02em] text-[#191F28] tabular-nums">
+                    {formatUsd(analysis.repayUsd)}
+                  </span>
+                  {lessCapRounded > 0 && (
+                    <span className="rounded-full bg-[#3A4BE0]/10 px-2 py-0.5 text-[12px] font-semibold text-[#3A4BE0] tabular-nums">
+                      {copy.lessCapitalBadge(lessCapRounded)}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="mt-2 text-[13px] text-[#6B7684]">
+                {copy.needsAsset(market.debtAsset)}
+              </div>
             </div>
-            <div className="mb-1 flex flex-wrap items-baseline gap-2">
-              <span className="text-[28px] font-bold leading-tight tracking-[-0.02em] text-[#191F28] tabular-nums">
-                {formatUsd(analysis.repayUsd)}
-              </span>
-              {lessCapRounded > 0 && (
-                <span className="rounded-full bg-[#3A4BE0]/10 px-2 py-0.5 text-[12px] font-semibold text-[#3A4BE0] tabular-nums">
-                  {copy.lessCapitalBadge(lessCapRounded)}
+
+            {/* Option B: Add Collateral */}
+            <div className="flex flex-col justify-between rounded-xl border border-[#E5E8EB] bg-white p-4">
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <span className="text-[15px] font-semibold text-[#191F28]">
+                    {copy.addCollateralTitle}
+                  </span>
+                </div>
+                <div className="mb-1 flex items-baseline gap-2">
+                  <span className="text-[28px] font-bold leading-tight tracking-[-0.02em] text-[#191F28] tabular-nums">
+                    {formatUsd(analysis.addCollateralUsd)}
+                  </span>
+                </div>
+              </div>
+              <div className="mt-2 text-[13px] text-[#6B7684]">
+                {copy.needsAsset(market.collateralAsset)}
+              </div>
+            </div>
+          </div>
+
+          {/* Horizontal Two-Bar Length Comparison */}
+          <div className="space-y-3 rounded-xl border border-[#E5E8EB] bg-[#F8F9FB] p-4">
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-[12px] font-medium">
+                <span className="text-[#191F28]">{copy.repayTitle}</span>
+                <span className="text-[#191F28] tabular-nums">{formatUsd(analysis.repayUsd)}</span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E8EB]">
+                <div
+                  className="h-full rounded-full bg-[#3A4BE0] transition-all duration-300"
+                  style={{ width: `${repayBarPct}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-[12px] font-medium">
+                <span className="text-[#6B7684]">{copy.addCollateralTitle}</span>
+                <span className="text-[#6B7684] tabular-nums">
+                  {formatUsd(analysis.addCollateralUsd)}
                 </span>
-              )}
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E8EB]">
+                <div
+                  className="h-full rounded-full bg-[#9AA3AF] transition-all duration-300"
+                  style={{ width: `${addBarPct}%` }}
+                />
+              </div>
             </div>
           </div>
-          <div className="mt-2 text-[13px] text-[#6B7684]">
-            {copy.needsAsset(market.debtAsset)}
-          </div>
-        </div>
-
-        {/* Option B: Add Collateral */}
-        <div className="flex flex-col justify-between rounded-xl border border-[#E5E8EB] bg-white p-4">
-          <div>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <span className="text-[15px] font-semibold text-[#191F28]">
-                {copy.addCollateralTitle}
-              </span>
-            </div>
-            <div className="mb-1 flex items-baseline gap-2">
-              <span className="text-[28px] font-bold leading-tight tracking-[-0.02em] text-[#191F28] tabular-nums">
-                {formatUsd(analysis.addCollateralUsd)}
-              </span>
-            </div>
-          </div>
-          <div className="mt-2 text-[13px] text-[#6B7684]">
-            {copy.needsAsset(market.collateralAsset)}
-          </div>
-        </div>
-      </div>
-
-      {/* Horizontal Two-Bar Length Comparison */}
-      <div className="space-y-3 rounded-xl border border-[#E5E8EB] bg-[#F8F9FB] p-4">
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-[12px] font-medium">
-            <span className="text-[#191F28]">{copy.repayTitle}</span>
-            <span className="text-[#191F28] tabular-nums">{formatUsd(analysis.repayUsd)}</span>
-          </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E8EB]">
-            <div
-              className="h-full rounded-full bg-[#3A4BE0] transition-all duration-300"
-              style={{ width: `${repayBarPct}%` }}
-            />
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-[12px] font-medium">
-            <span className="text-[#6B7684]">{copy.addCollateralTitle}</span>
-            <span className="text-[#6B7684] tabular-nums">
-              {formatUsd(analysis.addCollateralUsd)}
-            </span>
-          </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E8EB]">
-            <div
-              className="h-full rounded-full bg-[#9AA3AF] transition-all duration-300"
-              style={{ width: `${addBarPct}%` }}
-            />
-          </div>
-        </div>
-      </div>
+        </>
+      )}
 
       {/* Plain Penalty Summary + ERC-8021 Planned Notice */}
       <div className="space-y-1.5 pt-0.5">

@@ -125,7 +125,7 @@ const EN_COPY: CopySet = {
   exportingCardBtn: 'Generating PNG...',
   copyLinkBtn: 'Copy share link',
   disclaimerLine:
-    'Snapshot 2026-12-18 KST · Public protocol docs · Fable 5.2 model estimate · Not financial advice',
+    'Snapshot 2026-12-18 KST · Public protocol docs · Model estimate · Not financial advice',
   toastLinkCopied: 'Share link copied',
   toastCardDownloaded: 'Result card PNG downloaded',
   toastCardFailed: 'PNG export failed. Please try again.',
@@ -139,7 +139,7 @@ const EN_COPY: CopySet = {
     const tierWord = EN_COPY.riskTierWord[tier];
     if (isZeroDebt) {
       return {
-        lead: 'No active debt; 20-day liquidation risk is 0.0%',
+        lead: 'No active debt; 20-day liquidation risk is 0%',
         tierSuffix: `(${tierWord})`,
       };
     }
@@ -236,7 +236,7 @@ const KO_COPY: CopySet = {
   exportingCardBtn: 'PNG 생성 중...',
   copyLinkBtn: '공유 링크 복사',
   disclaimerLine:
-    '스냅샷 2026-12-18 KST · 공개 프로토콜 문서 기준 · Fable 5.2 모델 추정 · 투자 조언 아님',
+    '스냅샷 2026-12-18 KST · 공개 프로토콜 문서 기준 · 모델 추정 · 투자 조언 아님',
   toastLinkCopied: '공유 링크를 복사했습니다',
   toastCardDownloaded: '결과 카드 PNG를 다운로드했습니다',
   toastCardFailed: 'PNG 생성에 실패했습니다. 다시 시도해 주세요.',
@@ -250,7 +250,7 @@ const KO_COPY: CopySet = {
     const tierWord = KO_COPY.riskTierWord[tier];
     if (isZeroDebt) {
       return {
-        lead: '활성 부채 없음, 20일 청산 위험 0.0%',
+        lead: '활성 부채 없음, 20일 청산 위험 0%',
         tierSuffix: `(${tierWord})`,
       };
     }
