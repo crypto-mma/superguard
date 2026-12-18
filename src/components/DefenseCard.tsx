@@ -34,15 +34,19 @@ export function DefenseCard({
   const addBarPct = analysis.addCollateralUsd > 0 ? 100 : 0;
 
   const penaltyRateText = formatPenaltyRate(market.penaltyRate);
-  const penaltyLine =
+  const penaltyPlainLine = copy.penaltyPlainLine(
+    formatUsd(analysis.penaltyRefUsd),
+    penaltyRateText,
+  );
+  const penaltyCalcLine =
     market.penaltyMechanism === 'aave-v3'
-      ? copy.penaltyRefAave(
+      ? copy.calcPenaltyAaveLine(
           penaltyRateText,
           formatUsd(analysis.penaltyRefUsd),
           formatUsd(debtUsd),
           market.isEMode,
         )
-      : copy.penaltyRefMorpho(
+      : copy.calcPenaltyMorphoLine(
           penaltyRateText,
           formatUsd(analysis.penaltyRefUsd),
           formatUsd(debtUsd),
@@ -62,29 +66,35 @@ export function DefenseCard({
           {copy.twoWaysTitle(targetDisplay)}
         </h2>
         {market.targetHfOptions.length > 1 && (
-          <div
-            role="group"
-            aria-label={copy.targetSelectorLabel}
-            className="inline-flex items-center rounded-lg border border-[#E5E8EB] bg-[#F2F4F6] p-0.5"
-          >
-            {market.targetHfOptions.map((opt) => {
-              const active = opt === analysis.targetHf;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onTargetHfChange(opt)}
-                  className={`rounded-md px-2.5 py-1 text-[12px] font-semibold tabular-nums transition-all ${
-                    active
-                      ? 'bg-white text-[#191F28] shadow-2xs'
-                      : 'text-[#6B7684] hover:text-[#191F28]'
-                  }`}
-                >
-                  HF {opt.toFixed(2)}
-                </button>
-              );
-            })}
+          <div className="inline-flex items-center gap-2">
+            <span className="text-[12px] font-semibold text-[#6B7684]">
+              {copy.targetSelectorLabel}
+            </span>
+            <div
+              role="group"
+              aria-label={copy.targetSelectorLabel}
+              className="inline-flex items-center rounded-lg border border-[#E5E8EB] bg-[#F2F4F6] p-0.5"
+            >
+              {market.targetHfOptions.map((opt) => {
+                const active = opt === analysis.targetHf;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${copy.targetSelectorLabel} ${opt.toFixed(2)}`}
+                    onClick={() => onTargetHfChange(opt)}
+                    className={`rounded-md px-2.5 py-1 text-[12px] font-semibold tabular-nums transition-all ${
+                      active
+                        ? 'bg-white text-[#191F28] shadow-2xs'
+                        : 'text-[#6B7684] hover:text-[#191F28]'
+                    }`}
+                  >
+                    {opt.toFixed(2)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -110,11 +120,6 @@ export function DefenseCard({
               <span className="text-[15px] font-semibold text-[#191F28]">
                 {copy.repayTitle}
               </span>
-              {!analysis.isAtOrAboveTarget && (
-                <span className="rounded-full bg-[#F2F4F6] px-2 py-0.5 text-[12px] font-medium text-[#6B7684]">
-                  {copy.lowerCapitalPath}
-                </span>
-              )}
             </div>
             <div className="mb-1 flex flex-wrap items-baseline gap-2">
               <span className="text-[28px] font-bold leading-tight tracking-[-0.02em] text-[#191F28] tabular-nums">
@@ -183,10 +188,10 @@ export function DefenseCard({
         </div>
       </div>
 
-      {/* Penalty Reference + ERC-8021 Planned Notice */}
+      {/* Plain Penalty Summary + ERC-8021 Planned Notice */}
       <div className="space-y-1.5 pt-0.5">
         <p className="text-[13px] leading-relaxed text-[#191F28] tabular-nums">
-          {penaltyLine}
+          {penaltyPlainLine}
         </p>
         <p className="text-[13px] leading-relaxed text-[#6B7684]">
           {copy.erc8021Notice}
@@ -214,6 +219,7 @@ export function DefenseCard({
             <p className="font-mono-code text-[11.5px] text-[#4B5563]">{copy.calcBufferLine}</p>
             <p>{copy.calcProbLine(Math.round(analysis.sigmaAnn * 100))}</p>
             <p>{copy.calcDefenseLine(ltPctText, targetDisplay)}</p>
+            <p>{penaltyCalcLine}</p>
             <p>
               {copy.calcMarketParamsLine(
                 market.thresholdLabel,

@@ -9,6 +9,7 @@ import { ShareCard } from './components/ShareCard';
 import { getCopy } from './lib/i18n';
 import {
   MARKET_BY_ID,
+  getDefaultTargetHf,
   getMarketsByChain,
   type ChainId,
   type MarketId,
@@ -84,7 +85,7 @@ export function App() {
     setState((prev) => ({
       ...prev,
       marketId: nextMarket.id,
-      targetHf: nextMarket.defaultTargetHf,
+      targetHf: getDefaultTargetHf(nextMarket, prev.volRegime),
     }));
   }, []);
 
@@ -95,7 +96,7 @@ export function App() {
       marketId,
       targetHf: nextMarket.targetHfOptions.includes(prev.targetHf)
         ? prev.targetHf
-        : nextMarket.defaultTargetHf,
+        : getDefaultTargetHf(nextMarket, prev.volRegime),
     }));
   }, []);
 
@@ -108,7 +109,14 @@ export function App() {
   }, []);
 
   const handleVolRegimeChange = useCallback((volRegime: VolRegime) => {
-    setState((prev) => ({ ...prev, volRegime }));
+    setState((prev) => {
+      const currentMarket = MARKET_BY_ID[prev.marketId];
+      return {
+        ...prev,
+        volRegime,
+        targetHf: getDefaultTargetHf(currentMarket, volRegime),
+      };
+    });
   }, []);
 
   const handleTargetHfChange = useCallback((targetHf: number) => {
@@ -211,7 +219,12 @@ export function App() {
           />
 
           <div className="space-y-5 lg:col-span-7">
-            <RiskCard market={market} analysis={analysis} copy={copy} />
+            <RiskCard
+              market={market}
+              volRegime={state.volRegime}
+              analysis={analysis}
+              copy={copy}
+            />
             <DefenseCard
               market={market}
               debtUsd={state.debtUsd}
@@ -245,6 +258,7 @@ export function App() {
         <ShareCard
           ref={shareCardRef}
           market={market}
+          volRegime={state.volRegime}
           analysis={analysis}
           ratio={state.ratio}
           copy={copy}

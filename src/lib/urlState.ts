@@ -2,6 +2,7 @@ import {
   DEFAULT_COLLATERAL_USD,
   DEFAULT_DEBT_USD,
   MARKET_BY_ID,
+  getDefaultTargetHf,
   isMarketId,
   type MarketId,
   type VolRegime,
@@ -24,8 +25,8 @@ export const DEFAULT_STATE: AppState = {
   marketId: 'tydro-kbtc-usdc',
   collateralUsd: DEFAULT_COLLATERAL_USD,
   debtUsd: DEFAULT_DEBT_USD,
-  volRegime: 'high',
-  targetHf: 1.75,
+  volRegime: 'normal',
+  targetHf: 1.45,
   lang: 'en',
   ratio: '16:9',
 };
@@ -58,7 +59,7 @@ export function parseStateFromSearch(search: string): AppState {
   const parsedTarget = targetParam ? Number(targetParam) : Number.NaN;
   const targetHf = market.targetHfOptions.includes(parsedTarget)
     ? parsedTarget
-    : market.defaultTargetHf;
+    : getDefaultTargetHf(market, volRegime);
 
   const langParam = params.get('lang');
   const lang: Lang = langParam === 'ko' ? 'ko' : 'en';

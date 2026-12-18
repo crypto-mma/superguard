@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildRulerSegments, computeMarkerPct } from '../../components/riskStyles';
-import { MARKET_BY_ID, computeMorphoLif } from '../markets';
-import { analyzePosition, normalCdf } from '../math';
+import { getCopy } from '../i18n';
+import { MARKET_BY_ID, computeMorphoLif, getDefaultTargetHf } from '../markets';
+import { analyzePosition, formatPenaltyRate, normalCdf } from '../math';
 import {
   DEFAULT_STATE,
   parseStateFromSearch,
@@ -10,7 +11,34 @@ import {
 } from '../urlState';
 
 describe('Fable 5.2 liquidation math & defense comparator', () => {
-  it('computes Ink Tydro kBTC/USDC default position ($10k / $7.2k, LT 87%, target 1.75)', () => {
+  it('uses Normal 50% volatility and target HF 1.45 as default for kBTC/USDC', () => {
+    expect(DEFAULT_STATE.volRegime).toBe('normal');
+    expect(DEFAULT_STATE.targetHf).toBe(1.45);
+    expect(getDefaultTargetHf(MARKET_BY_ID['tydro-kbtc-usdc'], 'normal')).toBe(1.45);
+    expect(getDefaultTargetHf(MARKET_BY_ID['tydro-kbtc-usdc'], 'high')).toBe(1.75);
+    expect(getDefaultTargetHf(MARKET_BY_ID['tydro-weeth-weth'], 'high')).toBe(1.12);
+    expect(getDefaultTargetHf(MARKET_BY_ID['morpho-cbbtc-weth'], 'high')).toBe(1.45);
+
+    const result = analyzePosition({
+      market: MARKET_BY_ID['tydro-kbtc-usdc'],
+      collateralUsd: DEFAULT_STATE.collateralUsd,
+      debtUsd: DEFAULT_STATE.debtUsd,
+      volRegime: DEFAULT_STATE.volRegime,
+    });
+
+    expect(result.hf).toBeCloseTo(1.2083, 4);
+    expect(result.sigmaAnn).toBe(0.5);
+    expect(result.targetHf).toBe(1.45);
+    expect(result.repayUsd).toBeCloseTo(1200, 1);
+    expect(result.addCollateralUsd).toBeCloseTo(2000, 1);
+    expect(result.lessCapPct).toBeCloseTo(40, 1);
+    expect(result.penaltyRefUsd).toBeCloseTo(360, 2);
+    expect(result.riskTier).toBe('high');
+    expect(result.p5d).toBeCloseTo(0.00794, 4);
+    expect(result.p20d).toBeCloseTo(0.1843, 3);
+  });
+
+  it('computes Ink Tydro kBTC/USDC High vol 80% position ($10k / $7.2k, LT 87%, target 1.75)', () => {
     const result = analyzePosition({
       market: MARKET_BY_ID['tydro-kbtc-usdc'],
       collateralUsd: 10000,
@@ -258,5 +286,91 @@ describe('URL query state sync', () => {
     expect(parsed.marketId).toBe('tydro-weeth-weth');
     expect(parsed.targetHf).toBe(1.12);
     expect(parsed.debtUsd).toBe(8500);
+  });
+
+  it('pairs vol=high with default targetHf 1.75 when target param is omitted', () => {
+    const highParsed = parseStateFromSearch('?market=tydro-kbtc-usdc&vol=high');
+    expect(highParsed.volRegime).toBe('high');
+    expect(highParsed.targetHf).toBe(1.75);
+
+    const normalParsed = parseStateFromSearch('?market=tydro-kbtc-usdc&vol=normal');
+    expect(normalParsed.volRegime).toBe('normal');
+    expect(normalParsed.targetHf).toBe(1.45);
+  });
+});
+
+describe('Copy, i18n, and penalty formatting', () => {
+  it('formats integer penalty rates cleanly and keeps 2 decimals for Morpho LIF', () => {
+    expect(formatPenaltyRate(0.05)).toBe('5%');
+    expect(formatPenaltyRate(0.01)).toBe('1%');
+    expect(formatPenaltyRate(computeMorphoLif(0.86))).toBe('4.38%');
+    expect(formatPenaltyRate(computeMorphoLif(0.915))).toBe('2.62%');
+  });
+
+  it('renders HF trap verdict for risky positions and adapts honestly for low/liquidated/zero-debt', () => {
+    const en = getCopy('en');
+    const ko = getCopy('ko');
+
+    const enHigh = en.verdictParts({
+      hfText: '1.21',
+      p20dText: '18.4%',
+      tier: 'high',
+      isZeroDebt: false,
+      isLiquidatable: false,
+    });
+    expect(`${enHigh.lead} ${enHigh.tierSuffix}`).toBe(
+      'HF 1.21 looks safe, but 20-day liquidation risk is 18.4% (High)',
+    );
+
+    const koHigh = ko.verdictParts({
+      hfText: '1.21',
+      p20dText: '18.4%',
+      tier: 'high',
+      isZeroDebt: false,
+      isLiquidatable: false,
+    });
+    expect(`${koHigh.lead} ${koHigh.tierSuffix}`).toBe(
+      'HF 1.21, 안전해 보이지만 20일 청산 위험 18.4% (높음)',
+    );
+
+    const enLow = en.verdictParts({
+      hfText: '2.15',
+      p20dText: '0.4%',
+      tier: 'low',
+      isZeroDebt: false,
+      isLiquidatable: false,
+    });
+    expect(enLow.lead).not.toContain('looks safe, but');
+    expect(enLow.tierSuffix).toBe('(Low)');
+
+    const enLiq = en.verdictParts({
+      hfText: '0.95',
+      p20dText: '100%',
+      tier: 'critical',
+      isZeroDebt: false,
+      isLiquidatable: true,
+    });
+    expect(enLiq.lead).toContain('liquidatable now');
+    expect(enLiq.tierSuffix).toBe('(Critical)');
+  });
+
+  it('keeps close factor out of visible penalty copy and localizes KO ShareCard labels', () => {
+    const en = getCopy('en');
+    const ko = getCopy('ko');
+
+    expect(en.penaltyPlainLine('$360', '5%')).toBe('If liquidated, you lose about $360 (5% penalty).');
+    expect(ko.penaltyPlainLine('$360', '5%')).toBe('청산되면 페널티로 약 $360(5%)를 잃습니다.');
+    expect(ko.penaltyPlainLine('$360', '5%').toLowerCase()).not.toContain('close factor');
+    expect(en.calcPenaltyAaveLine('5%', '$360', '$7,200', false)).toContain('close factor');
+    expect(en.calcPenaltyMorphoLine('4.38%', '$316', '$7,200')).toContain('LIF');
+
+    expect(en.cardAddPrefix).toBe('Add collateral');
+    expect(ko.cardAddPrefix).toBe('담보 보충');
+    expect(en.cardSnapshotPrefix).toBe('Snapshot');
+    expect(ko.cardSnapshotPrefix).toBe('스냅샷');
+    expect(en.volAssumptionLine('normal', false, 50)).toBe('Normal volatility (50%)');
+    expect(en.volAssumptionLine('normal', true, 6)).toBe('Correlated pair volatility (6%)');
+    expect(en.cardVolChip('normal', false, 50)).toBe('Normal vol 50%');
+    expect(en.cardVolChip('normal', true, 6)).toBe('Pair vol 6%');
   });
 });

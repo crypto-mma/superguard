@@ -11,7 +11,7 @@ interface HeaderProps {
 
 export function Header({ lang, copy, onLangChange }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[#E5E8EB] bg-white">
+    <header className="sticky top-0 z-30 w-full border-b border-[#E5E8EB] bg-white lg:static">
       <div className="mx-auto flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3.5 sm:px-6 sm:py-4">
         <div className="flex items-center gap-2.5 sm:gap-3">
           <span className="text-[21px] font-bold tracking-[-0.02em] text-[#191F28] sm:text-[22px]">

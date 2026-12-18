@@ -1,5 +1,5 @@
 import type { CopySet } from '../lib/i18n';
-import type { MarketConfig } from '../lib/markets';
+import type { MarketConfig, VolRegime } from '../lib/markets';
 import { formatHf, formatPct, type PositionAnalysis, type RiskTier } from '../lib/math';
 import {
   LIGHT_TIER_THEME,
@@ -9,6 +9,7 @@ import {
 
 interface RiskCardProps {
   market: MarketConfig;
+  volRegime: VolRegime;
   analysis: PositionAnalysis;
   copy: CopySet;
 }
@@ -20,7 +21,7 @@ const TRACK_LIGHT_BG: Record<RiskTier, string> = {
   low: 'rgba(8, 122, 82, 0.15)',
 };
 
-export function RiskCard({ market, analysis, copy }: RiskCardProps) {
+export function RiskCard({ market, volRegime, analysis, copy }: RiskCardProps) {
   const verdictTheme = LIGHT_TIER_THEME[analysis.riskTier];
   const tier5dTheme = LIGHT_TIER_THEME[analysis.riskTier5d];
   const tier20dTheme = LIGHT_TIER_THEME[analysis.riskTier20d];
@@ -29,7 +30,17 @@ export function RiskCard({ market, analysis, copy }: RiskCardProps) {
   const markerPct = computeMarkerPct(analysis.hf, analysis.targetHf, analysis.isZeroDebt);
 
   const hfDisplay = formatHf(analysis.hf);
+  const p20dDisplay = formatPct(analysis.p20d, 1);
   const bufferDisplay = formatPct(analysis.dLiq, 1);
+  const sigmaPct = Math.round(analysis.sigmaAnn * 100);
+  const verdict = copy.verdictParts({
+    hfText: hfDisplay,
+    p20dText: p20dDisplay,
+    tier: analysis.riskTier,
+    isZeroDebt: analysis.isZeroDebt,
+    isLiquidatable: analysis.isLiquidatable,
+  });
+  const volAssumptionText = copy.volAssumptionLine(volRegime, market.isCorrelated, sigmaPct);
   const bufferPillText = analysis.isZeroDebt
     ? copy.zeroDebtBufferText
     : analysis.isLiquidatable
@@ -51,35 +62,15 @@ export function RiskCard({ market, analysis, copy }: RiskCardProps) {
       aria-label="Liquidation risk summary"
       className="rounded-[20px] border border-[#E5E8EB] bg-white p-4 sm:p-6"
     >
-      {/* One-line Verdict */}
-      <div className="mb-6 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <h1 className="text-[18px] font-semibold leading-snug tracking-[-0.01em] text-[#191F28] tabular-nums">
-          {copy.verdictLine(
-            hfDisplay,
-            market.chainName,
-            market.protocolName,
-            market.pairLabel,
-            analysis.isZeroDebt,
-          )}
+      {/* Verdict Headline + Volatility Assumption Line */}
+      <div className="mb-6 space-y-1.5">
+        <h1 className="text-[18px] font-semibold leading-snug tracking-[-0.015em] text-[#191F28] tabular-nums">
+          {verdict.lead}{' '}
+          <span style={{ color: verdictTheme.text }}>{verdict.tierSuffix}</span>
         </h1>
-        {analysis.riskTier === 'critical' ? (
-          <span
-            className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-semibold"
-            style={{
-              backgroundColor: verdictTheme.badgeBg,
-              color: verdictTheme.badgeText,
-            }}
-          >
-            {copy.riskTierVerdict[analysis.riskTier]}
-          </span>
-        ) : (
-          <span
-            className="text-[18px] font-semibold leading-snug"
-            style={{ color: verdictTheme.text }}
-          >
-            ({copy.riskTierVerdict[analysis.riskTier]})
-          </span>
-        )}
+        <p className="text-[13px] font-medium text-[#6B7684] tabular-nums">
+          {volAssumptionText}
+        </p>
       </div>
 
       {/* Signature Horizontal Health Factor Ruler */}
@@ -139,7 +130,10 @@ export function RiskCard({ market, analysis, copy }: RiskCardProps) {
             {copy.risk5dTitle}
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[28px] font-bold leading-tight tracking-[-0.02em] text-[#191F28] tabular-nums">
+            <span
+              className="text-[28px] font-bold leading-tight tracking-[-0.02em] tabular-nums"
+              style={{ color: tier5dTheme.text }}
+            >
               {formatPct(analysis.p5d, 1)}
             </span>
             <span
@@ -159,7 +153,10 @@ export function RiskCard({ market, analysis, copy }: RiskCardProps) {
             {copy.risk20dTitle}
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[28px] font-bold leading-tight tracking-[-0.02em] text-[#191F28] tabular-nums">
+            <span
+              className="text-[28px] font-bold leading-tight tracking-[-0.02em] tabular-nums"
+              style={{ color: tier20dTheme.text }}
+            >
               {formatPct(analysis.p20d, 1)}
             </span>
             <span

@@ -1,4 +1,4 @@
-import type { MarketConfig, VolRegime } from './markets';
+import { getDefaultTargetHf, type MarketConfig, type VolRegime } from './markets';
 
 export type RiskTier = 'low' | 'moderate' | 'high' | 'critical';
 
@@ -136,7 +136,7 @@ export function analyzePosition(input: PositionInput): PositionAnalysis {
   const targetHf =
     input.targetHf !== undefined && market.targetHfOptions.includes(input.targetHf)
       ? input.targetHf
-      : market.defaultTargetHf;
+      : getDefaultTargetHf(market, volRegime);
 
   const sigmaAnn =
     market.autoRelativeVol !== undefined
@@ -262,7 +262,7 @@ export function formatHf(hf: number): string {
 export function formatPenaltyRate(rate: number): string {
   const pct = rate * 100;
   if (Math.abs(pct - Math.round(pct)) < 0.05) {
-    return `${pct.toFixed(1)}%`;
+    return `${Math.round(pct)}%`;
   }
   return `${pct.toFixed(2)}%`;
 }

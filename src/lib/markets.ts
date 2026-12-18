@@ -70,9 +70,9 @@ export const MARKETS: readonly MarketConfig[] = [
     isCorrelated: false,
     normalVol: 0.5,
     highVol: 0.8,
-    defaultVolRegime: 'high',
+    defaultVolRegime: 'normal',
     targetHfOptions: [1.45, 1.75],
-    defaultTargetHf: 1.75,
+    defaultTargetHf: 1.45,
     sourceDocLabel: 'Tydro Docs (Aave V3 Ink)',
     sourceDocUrl: 'https://docs.tydro.com',
   },
@@ -96,7 +96,7 @@ export const MARKETS: readonly MarketConfig[] = [
     autoRelativeVol: 0.06,
     normalVol: 0.06,
     highVol: 0.06,
-    defaultVolRegime: 'high',
+    defaultVolRegime: 'normal',
     targetHfOptions: [1.12],
     defaultTargetHf: 1.12,
     sourceDocLabel: 'Tydro Docs (E-Mode Ink)',
@@ -118,9 +118,9 @@ export const MARKETS: readonly MarketConfig[] = [
     isCorrelated: false,
     normalVol: 0.5,
     highVol: 0.8,
-    defaultVolRegime: 'high',
+    defaultVolRegime: 'normal',
     targetHfOptions: [1.45, 1.75],
-    defaultTargetHf: 1.75,
+    defaultTargetHf: 1.45,
     sourceDocLabel: 'Morpho Blue Docs (Base)',
     sourceDocUrl: 'https://docs.morpho.org',
   },
@@ -140,9 +140,9 @@ export const MARKETS: readonly MarketConfig[] = [
     isCorrelated: false,
     normalVol: 0.5,
     highVol: 0.8,
-    defaultVolRegime: 'high',
+    defaultVolRegime: 'normal',
     targetHfOptions: [1.45, 1.75],
-    defaultTargetHf: 1.75,
+    defaultTargetHf: 1.45,
     sourceDocLabel: 'Morpho Blue Docs (Base)',
     sourceDocUrl: 'https://docs.morpho.org',
   },
@@ -163,7 +163,7 @@ export const MARKETS: readonly MarketConfig[] = [
     autoRelativeVol: 0.4,
     normalVol: 0.4,
     highVol: 0.4,
-    defaultVolRegime: 'high',
+    defaultVolRegime: 'normal',
     targetHfOptions: [1.45],
     defaultTargetHf: 1.45,
     sourceDocLabel: 'Morpho Blue Docs (Base)',
@@ -181,4 +181,16 @@ export function getMarketsByChain(chain: ChainId): MarketConfig[] {
 
 export function isMarketId(value: string): value is MarketId {
   return Object.prototype.hasOwnProperty.call(MARKET_BY_ID, value);
+}
+
+export function getDefaultTargetHf(market: MarketConfig, volRegime: VolRegime): number {
+  if (!market.isCorrelated) {
+    if (volRegime === 'high' && market.targetHfOptions.includes(1.75)) {
+      return 1.75;
+    }
+    if (volRegime === 'normal' && market.targetHfOptions.includes(1.45)) {
+      return 1.45;
+    }
+  }
+  return market.defaultTargetHf;
 }

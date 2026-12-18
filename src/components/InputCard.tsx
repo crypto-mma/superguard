@@ -73,7 +73,7 @@ export function InputCard({
   return (
     <section
       aria-label="Position parameters"
-      className="space-y-5 rounded-[20px] border border-[#E5E8EB] bg-white p-4 sm:p-6 lg:sticky lg:top-24 lg:col-span-5"
+      className="space-y-5 rounded-[20px] border border-[#E5E8EB] bg-white p-4 sm:p-6 lg:sticky lg:top-[24px] lg:col-span-5 lg:[align-self:start]"
     >
       {/* Chain Segmented Toggle */}
       <div>
