@@ -2,6 +2,8 @@
 
 No-wallet DeFi lending liquidation risk calculator and collateral defense comparator for **Ink Tydro** and **Base Morpho Blue**.
 
+Live app: [https://crypto-mma.github.io/superguard/](https://crypto-mma.github.io/superguard/)
+
 - **Zero wallet connect**: pure client-side calculator, no wallet libraries, no RPC calls, no external CDNs.
 - **Live Fable 5.2 barrier math**: computes Health Factor, drop buffer, 5-day and 20-day liquidation risk, and exact capital requirements for Repay Debt vs Add Collateral.
 - **Dark PNG result cards**: export `16:9` (`2400x1350`) or `4:5` (`2160x2700`) share cards locally with bundled Pretendard and JetBrains Mono fonts.
