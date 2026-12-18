@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { DefenseActionKind } from '../lib/defenseTx';
 import type { CopySet } from '../lib/i18n';
 import type { MarketConfig } from '../lib/markets';
 import {
@@ -12,16 +13,22 @@ interface DefenseCardProps {
   market: MarketConfig;
   debtUsd: number;
   analysis: PositionAnalysis;
+  selectedAction: DefenseActionKind;
   copy: CopySet;
   onTargetHfChange: (targetHf: number) => void;
+  onSelectAction: (action: DefenseActionKind) => void;
+  onOpenPreview: () => void;
 }
 
 export function DefenseCard({
   market,
   debtUsd,
   analysis,
+  selectedAction,
   copy,
   onTargetHfChange,
+  onSelectAction,
+  onOpenPreview,
 }: DefenseCardProps) {
   const [disclosureOpen, setDisclosureOpen] = useState(false);
 
@@ -105,10 +112,25 @@ export function DefenseCard({
         </div>
       ) : (
         <>
-          {/* Two Side-by-Side Comparison Option Cards */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {/* Two Side-by-Side Selectable Comparison Option Cards */}
+          <div
+            role="radiogroup"
+            aria-label={copy.twoWaysTitle(targetDisplay)}
+            className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+          >
             {/* Option A: Repay Debt */}
-            <div className="flex flex-col justify-between rounded-xl border-2 border-[#3A4BE0] bg-white p-4">
+            <button
+              type="button"
+              id="defense-option-repay"
+              role="radio"
+              aria-checked={selectedAction === 'repay'}
+              onClick={() => onSelectAction('repay')}
+              className={`flex flex-col justify-between rounded-xl bg-white p-4 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3A4BE0] ${
+                selectedAction === 'repay'
+                  ? 'border-2 border-[#3A4BE0] shadow-2xs'
+                  : 'border border-[#E5E8EB] hover:border-[#C5CCD6]'
+              }`}
+            >
               <div>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-1.5">
                   <span className="text-[15px] font-semibold text-[#191F28]">
@@ -129,10 +151,21 @@ export function DefenseCard({
               <div className="mt-2 text-[13px] text-[#6B7684]">
                 {copy.needsAsset(market.debtAsset)}
               </div>
-            </div>
+            </button>
 
             {/* Option B: Add Collateral */}
-            <div className="flex flex-col justify-between rounded-xl border border-[#E5E8EB] bg-white p-4">
+            <button
+              type="button"
+              id="defense-option-add"
+              role="radio"
+              aria-checked={selectedAction === 'add_collateral'}
+              onClick={() => onSelectAction('add_collateral')}
+              className={`flex flex-col justify-between rounded-xl bg-white p-4 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3A4BE0] ${
+                selectedAction === 'add_collateral'
+                  ? 'border-2 border-[#3A4BE0] shadow-2xs'
+                  : 'border border-[#E5E8EB] hover:border-[#C5CCD6]'
+              }`}
+            >
               <div>
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <span className="text-[15px] font-semibold text-[#191F28]">
@@ -148,7 +181,7 @@ export function DefenseCard({
               <div className="mt-2 text-[13px] text-[#6B7684]">
                 {copy.needsAsset(market.collateralAsset)}
               </div>
-            </div>
+            </button>
           </div>
 
           {/* Horizontal Two-Bar Length Comparison */}
@@ -181,16 +214,30 @@ export function DefenseCard({
               </div>
             </div>
           </div>
+
+          {/* Optional Transaction Preview Outlined Secondary Button */}
+          <div className="space-y-2 pt-0.5">
+            <button
+              type="button"
+              id="preview-defense-tx-btn"
+              onClick={onOpenPreview}
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl border-[1.5px] border-[#3A4BE0] bg-white px-4 text-[14px] font-semibold text-[#3A4BE0] tabular-nums transition-colors duration-150 hover:bg-[#3A4BE0]/5 active:scale-[0.995]"
+            >
+              {selectedAction === 'repay'
+                ? copy.previewRepayBtn(formatUsd(analysis.repayUsd))
+                : copy.previewTopUpBtn(formatUsd(analysis.addCollateralUsd))}
+            </button>
+            <p className="text-center text-[12.5px] leading-snug text-[#6B7684] sm:text-left">
+              {copy.previewOptionalNote}
+            </p>
+          </div>
         </>
       )}
 
-      {/* Plain Penalty Summary + ERC-8021 Planned Notice */}
-      <div className="space-y-1.5 pt-0.5">
+      {/* Plain Penalty Summary */}
+      <div className="pt-0.5">
         <p className="text-[13px] leading-relaxed text-[#191F28] tabular-nums">
           {penaltyPlainLine}
-        </p>
-        <p className="text-[13px] leading-relaxed text-[#6B7684]">
-          {copy.erc8021Notice}
         </p>
       </div>
 

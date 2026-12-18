@@ -1,15 +1,33 @@
-# SuperGuard (Stage 0)
+# SuperGuard (Stage 1)
 
-No-wallet DeFi lending liquidation risk calculator and collateral defense comparator for **Ink Tydro** and **Base Morpho Blue**.
+No-wallet DeFi lending liquidation risk calculator, optional non-custodial ERC-8021 defense preview drawer, and Rust keeper engine for **Ink Tydro** and **Base Morpho Blue**.
 
 Live app: [https://crypto-mma.github.io/superguard/](https://crypto-mma.github.io/superguard/)
 
-- **Zero wallet connect**: pure client-side calculator, no wallet libraries, no RPC calls, no external CDNs.
+- **No wallet needed to calculate**: the calculator runs purely client-side with zero auto-connect or wallet popups on load.
 - **Live Fable 5.2 barrier math**: computes Health Factor, drop buffer, 5-day and 20-day liquidation risk, and exact capital requirements for Repay Debt vs Add Collateral.
-- **Dark PNG result cards**: export `16:9` (`2400x1350`) or `4:5` (`2160x2700`) share cards locally with bundled Pretendard and JetBrains Mono fonts.
-- **URL sync + EN/KO**: all inputs sync to query parameters and switch between English and Korean in one click.
+- **Optional ERC-8021 Defense TX Drawer**: open directly from the defense comparison card to inspect contract calldata, exact-amount ERC-20 approval (unlimited `maxUint256` approval is forbidden), `ox/erc8021` Schema 0 builder attribution suffix, and live EIP-1193 `eth_call` / `eth_estimateGas` simulation with a 60-second staleness guard.
+- **Rust Keeper Crate (`crates/superguard-keeper`)**: Fable 5.2 Tier 1-3 hysteresis engine, 5 hard safety guards (G1 oracle/TWAP divergence, G2 slippage & pre-simulation HF delta, G3 per-position mutex/cooldown/24h cap, G4 gas economics, G5 strict selector allowlist + ERC-8021 Schema 0 byte-exact suffix), and read-only `rpc_check` CLI.
+- **Dark PNG result cards**: export `16:9` (`2400x1350`) or `4:5` (`2160x2700`) share cards locally with bundled Pretendard and JetBrains Mono fonts (zero transaction UI on share cards).
+- **URL sync + EN/KO**: all calculator inputs sync to query parameters and switch between English and Korean.
 
-> One-click ERC-8021 defense is planned. Today this is a calculator only.
+## Stage 1 Architecture
+
+| Component | Path | Purpose |
+| --- | --- | --- |
+| Calculator & Optional TX Drawer | `src/` (`src/lib/defenseTx.ts`, `src/components/DefenseTxDrawer.tsx`) | No-wallet calculator + optional viem & `ox/erc8021` preview/simulation drawer (Ink Tydro Pool `0xBfF9343Df8680Fa4B7a04a3F0265965a5fEb60c4`, Base Morpho Blue `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb`). |
+| Rust Keeper Engine | `crates/superguard-keeper/` | Fable 5.2 risk math, hysteresis state machine, G1-G5 hard guards, `alloy` ABI + ERC-8021 Schema 0 encoder/decoder, read-only RPC verifier (`rpc_check`). |
+
+### Base Builder Code Attribution (ERC-8021)
+
+SuperGuard attaches an ERC-8021 Schema 0 tail suffix (`[ascii_codes][codes_len:1B][0x00][0x8021 * 8]`) to defense calldata via `ox/erc8021` (`Attribution.toDataSuffix`) in the browser and `superguard_keeper::erc8021` in Rust with byte-for-byte parity.
+
+- Default builder code: `superguard`
+- Override for a registered Base Builder Dashboard code via Vite environment variable:
+
+```bash
+VITE_SUPERGUARD_BUILDER_CODE=your_base_builder_code npm run build
+```
 
 ## Market Parameter Source Table
 
@@ -35,13 +53,19 @@ Snapshot date: **2026-12-18 KST**
   - Capital difference: `lessCapPct = (1 - delta_D / delta_C) * 100 = (1 - LT / HF_target) * 100`
 - **Liquidation penalty reference**: `D * penaltyRate` (with Aave V3 close-factor note for Tydro and up-to-100% liquidation note for Morpho Blue).
 
-## Development
+## Development & Verification
 
 ```bash
+# Frontend (calculator + optional ERC-8021 drawer)
 npm install
 npm test
 npm run dev
 npm run build
+
+# Rust keeper crate (Fable 5.2 hysteresis, G1-G5 guards, ERC-8021)
+cargo test --release
+cargo clippy --all-targets -- -D warnings
+cargo run --release --bin rpc_check
 ```
 
 ## License

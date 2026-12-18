@@ -46,7 +46,59 @@ export interface CopySet {
   needsAsset: (asset: string) => string;
   alreadyAboveTarget: (targetHf: string) => string;
   penaltyPlainLine: (usdText: string, rateText: string) => string;
-  erc8021Notice: string;
+  previewRepayBtn: (usdText: string) => string;
+  previewTopUpBtn: (usdText: string) => string;
+  previewOptionalNote: string;
+  drawerTitleRepay: (amountText: string, symbol: string, protocol: string) => string;
+  drawerTitleAdd: (amountText: string, symbol: string, protocol: string) => string;
+  drawerSubtitle: string;
+  drawerStepPreview: string;
+  drawerStepSimulate: string;
+  drawerStepSign: string;
+  drawerCloseLabel: string;
+  drawerCopyAddressLabel: string;
+  drawerAddressCopied: string;
+  drawerExplorerLinkLabel: (explorerName: string) => string;
+  drawerRowContract: string;
+  drawerRowFunction: string;
+  drawerRowYouPay: string;
+  drawerRowApproval: string;
+  drawerRowBuilderCode: string;
+  drawerRowSuperGuardFee: string;
+  drawerRowNetworkFee: string;
+  drawerBalanceLabel: (balanceText: string, symbol: string) => string;
+  drawerExactApprovalText: (amountText: string, symbol: string) => string;
+  drawerAlreadyApprovedNote: string;
+  drawerBuilderCodeTag: string;
+  drawerBuilderCodeInfoBtn: string;
+  drawerBuilderCodeDesc: string;
+  drawerNetworkFeePending: string;
+  drawerNetworkFeeEstimating: string;
+  drawerNetworkFeeAbout: (feeText: string) => string;
+  drawerTrustLine: (protocol: string) => string;
+  drawerCtaConnect: string;
+  drawerCtaSwitchChain: (chainName: string) => string;
+  drawerCtaSimulating: string;
+  drawerCtaSignInWallet: string;
+  drawerCtaApproveStep: (amountText: string, symbol: string) => string;
+  drawerCtaSignStepRepay: string;
+  drawerCtaSignStepAdd: string;
+  drawerCtaSignDisabled: string;
+  drawerCtaResimulate: string;
+  drawerCtaConfirming: string;
+  drawerCtaDone: string;
+  drawerNoWalletDetected: string;
+  drawerWrongChainBanner: (actualChainId: number, expectedChainName: string, expectedChainId: number) => string;
+  drawerSimPassedBanner: (hfAfterText: string, feeText: string) => string;
+  drawerSimFailedBanner: (reason: string) => string;
+  drawerStaleTimeoutBanner: string;
+  drawerStaleInputBanner: string;
+  drawerPendingApproveBanner: string;
+  drawerPendingDefenseBanner: string;
+  drawerConfirmedBanner: (explorerName: string) => string;
+  drawerChangeAmountLink: string;
+  drawerRetrySimLink: string;
+  drawerViewTxLink: (explorerName: string) => string;
   howCalculated: string;
   downloadCardBtn: string;
   exportingCardBtn: string;
@@ -80,7 +132,7 @@ export interface CopySet {
 }
 
 const EN_COPY: CopySet = {
-  noWalletBadge: 'No wallet connect',
+  noWalletBadge: 'No wallet needed to calculate',
   openSourceBadge: 'Open source',
   subtitle: 'Check lending liquidation risk and capital-efficient defense in 3 seconds',
   networkLabel: 'Network',
@@ -119,7 +171,64 @@ const EN_COPY: CopySet = {
   alreadyAboveTarget: (targetHf) => `Already at or above HF ${targetHf}. No defense capital needed.`,
   penaltyPlainLine: (usdText, rateText) =>
     `If liquidated, you lose about ${usdText} (${rateText} penalty).`,
-  erc8021Notice: 'One-click ERC-8021 defense is planned. Today this is a calculator only.',
+  previewRepayBtn: (usdText) => `Preview ${usdText} repay`,
+  previewTopUpBtn: (usdText) => `Preview ${usdText} top-up`,
+  previewOptionalNote: 'Optional. Nothing is sent until you sign in your wallet.',
+  drawerTitleRepay: (amountText, symbol, protocol) => `Repay ${amountText} ${symbol} on ${protocol}`,
+  drawerTitleAdd: (amountText, symbol, protocol) => `Add ${amountText} ${symbol} on ${protocol}`,
+  drawerSubtitle: 'Preview only until you sign',
+  drawerStepPreview: 'Preview',
+  drawerStepSimulate: 'Simulate',
+  drawerStepSign: 'Sign',
+  drawerCloseLabel: 'Close transaction preview',
+  drawerCopyAddressLabel: 'Copy contract address',
+  drawerAddressCopied: 'Copied',
+  drawerExplorerLinkLabel: (explorerName) => `View on ${explorerName}`,
+  drawerRowContract: 'Contract',
+  drawerRowFunction: 'Function',
+  drawerRowYouPay: 'You pay',
+  drawerRowApproval: 'Token approval',
+  drawerRowBuilderCode: 'Builder code',
+  drawerRowSuperGuardFee: 'SuperGuard fee',
+  drawerRowNetworkFee: 'Network fee',
+  drawerBalanceLabel: (balanceText, symbol) => `Balance: ${balanceText} ${symbol}`,
+  drawerExactApprovalText: (amountText, symbol) => `Exact ${amountText} ${symbol}, not unlimited`,
+  drawerAlreadyApprovedNote: 'Already approved',
+  drawerBuilderCodeTag: 'ERC-8021 tag attached',
+  drawerBuilderCodeInfoBtn: 'Details',
+  drawerBuilderCodeDesc:
+    'Marks this transaction as sent from SuperGuard. It does not change what the contract does.',
+  drawerNetworkFeePending: 'Shown after simulation',
+  drawerNetworkFeeEstimating: 'Estimating...',
+  drawerNetworkFeeAbout: (feeText) => `About ${feeText}`,
+  drawerTrustLine: (protocol) =>
+    `Non-custodial · Calls the official ${protocol} contract directly · No SuperGuard fee`,
+  drawerCtaConnect: 'Connect wallet to simulate',
+  drawerCtaSwitchChain: (chainName) => `Switch to ${chainName}`,
+  drawerCtaSimulating: 'Simulating...',
+  drawerCtaSignInWallet: 'Sign in wallet',
+  drawerCtaApproveStep: (amountText, symbol) => `1/2 Approve ${amountText} ${symbol}`,
+  drawerCtaSignStepRepay: '2/2 Sign repay',
+  drawerCtaSignStepAdd: '2/2 Sign top-up',
+  drawerCtaSignDisabled: 'Sign unavailable',
+  drawerCtaResimulate: 'Re-simulate',
+  drawerCtaConfirming: 'Confirming...',
+  drawerCtaDone: 'Done',
+  drawerNoWalletDetected:
+    'No browser wallet detected. Open in a wallet-enabled browser to simulate.',
+  drawerWrongChainBanner: (actualChainId, expectedChainName, expectedChainId) =>
+    `Wallet is on chain #${actualChainId}. Switch to ${expectedChainName} (${expectedChainId}) to simulate.`,
+  drawerSimPassedBanner: (hfAfterText, feeText) =>
+    `Simulation passed · HF after ${hfAfterText} · Network fee about ${feeText}`,
+  drawerSimFailedBanner: (reason) => `Simulation failed · ${reason}`,
+  drawerStaleTimeoutBanner: 'Quote expired after 60s · Re-simulate before signing',
+  drawerStaleInputBanner: 'Inputs changed · Re-simulate before signing',
+  drawerPendingApproveBanner: 'Step 1/2: Waiting for exact-amount approval confirmation...',
+  drawerPendingDefenseBanner: 'Waiting for transaction confirmation...',
+  drawerConfirmedBanner: (explorerName) => `Transaction confirmed · View on ${explorerName}`,
+  drawerChangeAmountLink: 'Change amount',
+  drawerRetrySimLink: 'Retry simulation',
+  drawerViewTxLink: (explorerName) => `Open on ${explorerName}`,
   howCalculated: "How it's calculated",
   downloadCardBtn: 'Download result card (PNG)',
   exportingCardBtn: 'Generating PNG...',
@@ -191,7 +300,7 @@ const EN_COPY: CopySet = {
 };
 
 const KO_COPY: CopySet = {
-  noWalletBadge: '지갑 연결 없음',
+  noWalletBadge: '계산엔 지갑 필요 없음',
   openSourceBadge: '오픈소스',
   subtitle: '3초 만에 디파이 대출 청산 리스크와 최소 자본 방어 경로를 확인하세요',
   networkLabel: '네트워크',
@@ -230,7 +339,64 @@ const KO_COPY: CopySet = {
   alreadyAboveTarget: (targetHf) => `이미 목표 HF ${targetHf} 이상입니다. 추가 방어 자본이 필요하지 않습니다.`,
   penaltyPlainLine: (usdText, rateText) =>
     `청산되면 페널티로 약 ${usdText}(${rateText})를 잃습니다.`,
-  erc8021Notice: '원클릭 ERC-8021 방어 기능은 향후 지원 예정입니다. 현재는 계산기 기능만 제공합니다.',
+  previewRepayBtn: (usdText) => `상환 ${usdText} 미리보기`,
+  previewTopUpBtn: (usdText) => `담보 ${usdText} 보충 미리보기`,
+  previewOptionalNote: '선택 기능입니다. 지갑에서 서명하기 전에는 아무것도 보내지 않습니다.',
+  drawerTitleRepay: (amountText, symbol, protocol) => `${protocol}에서 ${amountText} ${symbol} 상환`,
+  drawerTitleAdd: (amountText, symbol, protocol) => `${protocol}에 ${amountText} ${symbol} 담보 보충`,
+  drawerSubtitle: '서명 전까지는 미리보기만 표시됩니다',
+  drawerStepPreview: '미리보기',
+  drawerStepSimulate: '시뮬레이션',
+  drawerStepSign: '서명',
+  drawerCloseLabel: '트랜잭션 미리보기 닫기',
+  drawerCopyAddressLabel: '컨트랙트 주소 복사',
+  drawerAddressCopied: '복사됨',
+  drawerExplorerLinkLabel: (explorerName) => `${explorerName}에서 보기`,
+  drawerRowContract: '컨트랙트',
+  drawerRowFunction: '호출 함수',
+  drawerRowYouPay: '지불 금액',
+  drawerRowApproval: '토큰 승인',
+  drawerRowBuilderCode: '빌더 코드',
+  drawerRowSuperGuardFee: 'SuperGuard 수수료',
+  drawerRowNetworkFee: '네트워크 수수료',
+  drawerBalanceLabel: (balanceText, symbol) => `잔고: ${balanceText} ${symbol}`,
+  drawerExactApprovalText: (amountText, symbol) => `정확히 ${amountText} ${symbol}만 승인 (무제한 아님)`,
+  drawerAlreadyApprovedNote: '승인 완료',
+  drawerBuilderCodeTag: 'ERC-8021 태그 포함',
+  drawerBuilderCodeInfoBtn: '설명',
+  drawerBuilderCodeDesc:
+    '이 트랜잭션이 SuperGuard에서 생성되었음을 표시합니다. 컨트랙트 실행 내용에는 영향을 주지 않습니다.',
+  drawerNetworkFeePending: '시뮬레이션 후 표시',
+  drawerNetworkFeeEstimating: '추정 중...',
+  drawerNetworkFeeAbout: (feeText) => `약 ${feeText}`,
+  drawerTrustLine: (protocol) =>
+    `비수탁 · 공식 ${protocol} 컨트랙트 직접 호출 · SuperGuard 수수료 없음`,
+  drawerCtaConnect: '지갑 연결 후 시뮬레이션',
+  drawerCtaSwitchChain: (chainName) => `${chainName}로 전환`,
+  drawerCtaSimulating: '시뮬레이션 중...',
+  drawerCtaSignInWallet: '지갑에서 서명',
+  drawerCtaApproveStep: (amountText, symbol) => `1/2 ${amountText} ${symbol} 승인`,
+  drawerCtaSignStepRepay: '2/2 상환 서명',
+  drawerCtaSignStepAdd: '2/2 담보 보충 서명',
+  drawerCtaSignDisabled: '서명 불가',
+  drawerCtaResimulate: '다시 시뮬레이션',
+  drawerCtaConfirming: '확인 중...',
+  drawerCtaDone: '닫기',
+  drawerNoWalletDetected:
+    '브라우저 지갑이 감지되지 않았습니다. 지갑 확장 프로그램이 있는 브라우저에서 시뮬레이션할 수 있습니다.',
+  drawerWrongChainBanner: (actualChainId, expectedChainName, expectedChainId) =>
+    `지갑이 체인 #${actualChainId}에 연결되어 있습니다. ${expectedChainName}(${expectedChainId})로 전환해 주세요.`,
+  drawerSimPassedBanner: (hfAfterText, feeText) =>
+    `시뮬레이션 통과 · 예상 HF ${hfAfterText} · 네트워크 수수료 약 ${feeText}`,
+  drawerSimFailedBanner: (reason) => `시뮬레이션 실패 · ${reason}`,
+  drawerStaleTimeoutBanner: '60초 경과로 만료됨 · 서명 전 다시 시뮬레이션하세요',
+  drawerStaleInputBanner: '입력값이 변경됨 · 서명 전 다시 시뮬레이션하세요',
+  drawerPendingApproveBanner: '1/2 단계: 정확한 금액 승인 확인 대기 중...',
+  drawerPendingDefenseBanner: '트랜잭션 확인 대기 중...',
+  drawerConfirmedBanner: (explorerName) => `트랜잭션 완료 · ${explorerName}에서 보기`,
+  drawerChangeAmountLink: '금액 변경',
+  drawerRetrySimLink: '다시 시뮬레이션',
+  drawerViewTxLink: (explorerName) => `${explorerName}에서 보기`,
   howCalculated: '계산 방법',
   downloadCardBtn: '결과 카드 다운로드 (PNG)',
   exportingCardBtn: 'PNG 생성 중...',

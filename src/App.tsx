@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toPng } from 'html-to-image';
 import { ActionBar } from './components/ActionBar';
 import { DefenseCard } from './components/DefenseCard';
+import { DefenseTxDrawer } from './components/DefenseTxDrawer';
 import { Header } from './components/Header';
 import { InputCard } from './components/InputCard';
 import { RiskCard } from './components/RiskCard';
 import { ShareCard } from './components/ShareCard';
+import type { DefenseActionKind } from './lib/defenseTx';
 import { getCopy } from './lib/i18n';
 import {
   MARKET_BY_ID,
@@ -31,6 +33,8 @@ export function App() {
       : parseStateFromSearch(''),
   );
   const [isExporting, setIsExporting] = useState(false);
+  const [selectedAction, setSelectedAction] = useState<DefenseActionKind>('repay');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const shareCardRef = useRef<HTMLDivElement | null>(null);
@@ -131,6 +135,26 @@ export function App() {
     setState((prev) => ({ ...prev, ratio }));
   }, []);
 
+  const handleOpenPreview = useCallback(() => {
+    setDrawerOpen(true);
+  }, []);
+
+  const handleCloseDrawer = useCallback(() => {
+    setDrawerOpen(false);
+  }, []);
+
+  const handleChangeAmountFromDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    window.setTimeout(() => {
+      const targetId = selectedAction === 'repay' ? 'debt-input' : 'collateral-input';
+      const el = document.getElementById(targetId) as HTMLInputElement | null;
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }, 60);
+  }, [selectedAction]);
+
   const handleCopyLink = useCallback(async () => {
     const shareUrl = window.location.href;
     try {
@@ -229,8 +253,11 @@ export function App() {
               market={market}
               debtUsd={state.debtUsd}
               analysis={analysis}
+              selectedAction={selectedAction}
               copy={copy}
               onTargetHfChange={handleTargetHfChange}
+              onSelectAction={setSelectedAction}
+              onOpenPreview={handleOpenPreview}
             />
             <ActionBar
               ratio={state.ratio}
@@ -243,6 +270,17 @@ export function App() {
           </div>
         </div>
       </main>
+
+      {/* Optional Stage 1 Defense TX Preview & Simulation Drawer */}
+      <DefenseTxDrawer
+        open={drawerOpen}
+        market={market}
+        analysis={analysis}
+        selectedAction={selectedAction}
+        copy={copy}
+        onClose={handleCloseDrawer}
+        onChangeAmount={handleChangeAmountFromDrawer}
+      />
 
       {/* Off-screen Dark Share Card rendered at exact 1200x675 or 1080x1350 logical size */}
       <div
