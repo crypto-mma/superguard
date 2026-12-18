@@ -1,0 +1,32 @@
+{
+  "name": "superguard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "No-wallet DeFi lending liquidation risk and collateral defense comparator for Ink Tydro and Base Morpho Blue",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "html-to-image": "^1.11.13",
+    "pretendard": "^1.3.9",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
