@@ -8,8 +8,8 @@ use crate::config::{KeeperConfig, MarketMode, ProtocolKind};
 use crate::erc8021::{DefenseAction, MorphoMarketParams};
 use crate::guards::{
     check_g1_oracle_twap, check_g2_pre_simulation, check_g2_slippage, check_g4_gas_economics,
-    check_g5_build_calldata, HaltReason, PositionGuardRegistry, SimulationClient,
-    SimulationRequest,
+    check_g5_build_calldata, check_g5_target_address, HaltReason, PositionGuardRegistry,
+    SimulationClient, SimulationRequest,
 };
 use crate::hysteresis::{
     evaluate_hysteresis, AlertReason, DefenseTier, HysteresisDecision, HysteresisInput,
@@ -370,7 +370,22 @@ impl KeeperEngine {
 
         let action = build_defense_action(snapshot, repay_usd, supply_usd);
 
-        // G5: Scoped allowlist ABI encoding + ERC-8021 Schema 0 tail suffix + round-trip check.
+        // G5a: Target contract address must match canonical protocol contract.
+        if let Err(reason) =
+            check_g5_target_address(protocol, snapshot.protocol_ctx.target_address())
+        {
+            return self.make_audit(
+                snapshot,
+                chain_id,
+                protocol,
+                hf_before,
+                p_liq_5d,
+                p_liq_20d,
+                DecisionOutcome::Halted { tier, reason },
+            );
+        }
+
+        // G5b: Scoped allowlist ABI encoding + ERC-8021 Schema 0 tail suffix + round-trip check.
         let guarded =
             match check_g5_build_calldata(&action, snapshot.owner, &self.config.builder_codes) {
                 Ok(calldata) => calldata,

@@ -70,6 +70,12 @@ pub enum HaltReason {
     ForbiddenSelector { reason: String },
     /// G5b: ERC-8021 Schema 0 suffix encoding or verification failed.
     InvalidErc8021Suffix { reason: String },
+    /// G5c: target contract address does not match the canonical protocol contract.
+    UnexpectedTargetContract {
+        protocol: ProtocolKind,
+        actual: Address,
+        expected: Address,
+    },
 }
 
 impl From<Erc8021Error> for HaltReason {
@@ -346,6 +352,19 @@ pub fn check_g4_gas_economics(
     }
 
     Ok(gas_cap_usd)
+}
+
+/// G5: Enforce target contract matches the canonical protocol address.
+pub fn check_g5_target_address(protocol: ProtocolKind, target: Address) -> Result<(), HaltReason> {
+    let expected = protocol.canonical_target();
+    if target != expected {
+        return Err(HaltReason::UnexpectedTargetContract {
+            protocol,
+            actual: target,
+            expected,
+        });
+    }
+    Ok(())
 }
 
 /// G5: Build scoped allowlisted calldata with ERC-8021 Schema 0 tail suffix.

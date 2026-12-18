@@ -13,9 +13,12 @@ pub mod math;
 pub mod rpc;
 
 pub use config::{
-    ChainId, KeeperConfig, MarketMode, ProtocolKind, TierThresholds, BASE_DEFAULT_RPC_URL,
-    BASE_MORPHO_BLUE, INK_DEFAULT_RPC_URL, INK_TYDRO_POOL, INK_TYDRO_POOL_ADDRESSES_PROVIDER,
-    INK_TYDRO_PROTOCOL_DATA_PROVIDER,
+    ChainId, KeeperConfig, MarketMode, ProtocolKind, TierThresholds, BASE_CBBTC,
+    BASE_DEFAULT_RPC_URL, BASE_MORPHO_ADAPTIVE_IRM, BASE_MORPHO_BLUE,
+    BASE_MORPHO_MARKET_ID_CBBTC_WETH, BASE_MORPHO_ORACLE_CBBTC_USDC,
+    BASE_MORPHO_ORACLE_CBBTC_WETH, BASE_MORPHO_ORACLE_WETH_USDC, BASE_USDC, BASE_WETH,
+    INK_DEFAULT_RPC_URL, INK_KBTC, INK_TYDRO_POOL, INK_TYDRO_POOL_ADDRESSES_PROVIDER,
+    INK_TYDRO_PROTOCOL_DATA_PROVIDER, INK_USDC, INK_WEETH, INK_WETH,
 };
 pub use erc8021::{
     append_erc8021_schema0, build_guarded_calldata, decode_erc8021_schema0, encode_allowlisted_abi,
@@ -24,8 +27,8 @@ pub use erc8021::{
     ERC8021_SCHEMA_ID_CANONICAL,
 };
 pub use guards::{
-    CooldownOrCapKind, HaltReason, PositionGuardRegistry, SimulationClient, SimulationRequest,
-    SimulationResult,
+    check_g5_target_address, CooldownOrCapKind, HaltReason, PositionGuardRegistry,
+    SimulationClient, SimulationRequest, SimulationResult,
 };
 pub use hysteresis::{
     evaluate_hysteresis, AlertReason, DefenseTier, HysteresisDecision, HysteresisInput,
@@ -33,9 +36,10 @@ pub use hysteresis::{
 };
 pub use keeper::{
     AuditLogEntry, DecisionOutcome, DefenseStrategy, DryRunTxPlan, KeeperEngine,
-    ProtocolCallContext, PositionSnapshot,
+    PositionSnapshot, ProtocolCallContext,
 };
 pub use rpc::{
-    verify_live_canonical_addresses, MorphoMarketSnapshot, MorphoPositionSnapshot,
-    OnChainAddressReport, ReadOnlyRpcClient, RpcError, TydroAccountSnapshot,
+    verify_live_canonical_addresses, MorphoMarketCheck, MorphoMarketSnapshot,
+    MorphoPositionSnapshot, OnChainAddressReport, ReadOnlyRpcClient, RpcError,
+    TydroAccountSnapshot, TydroReserveCheck,
 };

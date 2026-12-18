@@ -20,8 +20,16 @@ export const SIMULATION_STALE_MS = 60_000;
 export const DEFAULT_BUILDER_CODE = 'superguard';
 export const MAX_UINT256 = maxUint256;
 
-export const INK_TYDRO_POOL: Address = getAddress('0xBfF9343Df8680Fa4B7a04a3F0265965a5fEb60c4');
+export const INK_TYDRO_POOL: Address = getAddress('0x2816cf15F6d2A220E789aA011D5EE4eB6c47FEbA');
+export const INK_TYDRO_POOL_ADDRESSES_PROVIDER: Address = getAddress(
+  '0x4172E6aAEC070ACB31aaCE343A58c93E4C70f44D',
+);
+export const INK_TYDRO_PROTOCOL_DATA_PROVIDER: Address = getAddress(
+  '0x96086C25d13943C80Ff9a19791a40Df6aFC08328',
+);
 export const BASE_MORPHO_BLUE: Address = getAddress('0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb');
+export const BASE_MORPHO_MARKET_ID_CBBTC_WETH: Hex =
+  '0x5dffffc7d75dc5abfa8dbe6fad9cbdadf6680cbe1428bafe661497520c84a94c';
 
 export const TYDRO_VARIABLE_RATE_MODE = 2n;
 
@@ -90,14 +98,14 @@ export interface MarketOnChainConfig {
 
 const INK_USDC: TokenMeta = {
   symbol: 'USDC',
-  address: getAddress('0xF1815bd50389c46847f0Bda824eC8da914045D14'),
+  address: getAddress('0x2D270e6886d130D724215A266106e6832161EAEd'),
   decimals: 6,
   refPriceUsd: 1,
 };
 
 const INK_KBTC: TokenMeta = {
   symbol: 'kBTC',
-  address: getAddress('0x73E0C0d45E048D25Fc26Fa3157b0aA0872Db9a6B'),
+  address: getAddress('0x73E0C0d45E048D25Fc26Fa3159b0aA04BfA4Db98'),
   decimals: 8,
   refPriceUsd: 95000,
 };
@@ -201,7 +209,7 @@ export const MARKET_ONCHAIN_CONFIG: Record<MarketId, MarketOnChainConfig> = {
     morphoParams: {
       loanToken: BASE_WETH.address,
       collateralToken: BASE_CBBTC.address,
-      oracle: getAddress('0x8c1b64234B2d8858770c4F89a4D5C62453c48F0c'),
+      oracle: getAddress('0x10b95702a0ce895972C91e432C4f7E19811D320E'),
       irm: BASE_MORPHO_ADAPTIVE_IRM,
       lltv: 915_000_000_000_000_000n,
     },
@@ -268,6 +276,18 @@ export const ERC20_ABI = parseAbi([
   'function approve(address spender, uint256 amount) external returns (bool)',
   'function allowance(address owner, address spender) external view returns (uint256)',
   'function balanceOf(address account) external view returns (uint256)',
+]);
+
+export const TYDRO_ADDRESSES_PROVIDER_ABI = parseAbi([
+  'function getPriceOracle() external view returns (address)',
+]);
+
+export const TYDRO_PRICE_ORACLE_ABI = parseAbi([
+  'function getAssetPrice(address asset) external view returns (uint256)',
+]);
+
+export const MORPHO_ORACLE_ABI = parseAbi([
+  'function price() external view returns (uint256)',
 ]);
 
 export function getBuilderCode(overrideCode?: string): string {
@@ -434,21 +454,30 @@ export function encodeDefenseCalldata(input: DefenseTxBuildInput): EncodedDefens
 }
 
 /**
- * Converts a USD defense amount into exact token base units using reference price & decimals.
- * Rounds up to nearest cent-equivalent unit for stablecoins or 4 significant decimals for volatile assets.
+ * Converts a USD defense amount into exact token base units using reference/oracle price & decimals.
+ * Rounds up to nearest dollar for stablecoins or 4 significant decimals for volatile assets.
  */
-export function usdToExactTokenAmount(usdAmount: number, token: TokenMeta): bigint {
-  if (!Number.isFinite(usdAmount) || usdAmount <= 0 || token.refPriceUsd <= 0) {
+export function usdToExactTokenAmount(
+  usdAmount: number,
+  token: TokenMeta,
+  priceUsdOverride?: number,
+): bigint {
+  const effectivePrice =
+    priceUsdOverride !== undefined && Number.isFinite(priceUsdOverride) && priceUsdOverride > 0
+      ? priceUsdOverride
+      : token.refPriceUsd;
+
+  if (!Number.isFinite(usdAmount) || usdAmount <= 0 || effectivePrice <= 0) {
     return 0n;
   }
 
   const scale = 10n ** BigInt(token.decimals);
-  if (token.refPriceUsd === 1) {
+  if (token.refPriceUsd === 1 && priceUsdOverride === undefined) {
     const roundedDollars = Math.max(1, Math.round(usdAmount));
     return BigInt(roundedDollars) * scale;
   }
 
-  const rawTokens = usdAmount / token.refPriceUsd;
+  const rawTokens = usdAmount / effectivePrice;
   const microPrecision = 10_000;
   const quantized = Math.max(1, Math.round(rawTokens * microPrecision));
   const scaled = (BigInt(quantized) * scale) / BigInt(microPrecision);
@@ -472,7 +501,7 @@ export function formatTokenAmountDisplay(amount: bigint, token: TokenMeta): stri
 
 export function shortenAddress(address: string): string {
   if (address.length < 12) return address;
-  return `${address.slice(0, 6)}...${address.slice(-4)}`;
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
 export function getExplorerAddressUrl(chain: ChainId, address: Address): string {
@@ -510,6 +539,161 @@ export function parseChainIdHex(raw: unknown): number {
     return raw.startsWith('0x') ? Number.parseInt(raw, 16) : Number.parseInt(raw, 10);
   }
   return Number.NaN;
+}
+
+export async function verifyProviderChainId(
+  provider: Eip1193Provider,
+  expectedChainId: number,
+): Promise<{ ok: true; chainId: number } | { ok: false; actualChainId: number }> {
+  try {
+    const raw = await provider.request({ method: 'eth_chainId' });
+    const actualChainId = parseChainIdHex(raw);
+    if (!Number.isFinite(actualChainId) || actualChainId !== expectedChainId) {
+      return { ok: false, actualChainId: Number.isFinite(actualChainId) ? actualChainId : 0 };
+    }
+    return { ok: true, chainId: actualChainId };
+  } catch {
+    return { ok: false, actualChainId: 0 };
+  }
+}
+
+export type PriceSource = 'stablecoin' | 'oracle' | 'snapshot';
+
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+
+async function readMorphoOraclePriceScaled(
+  provider: Eip1193Provider,
+  oracleAddress: Address,
+  loanDecimals: number,
+  collateralDecimals: number,
+): Promise<number | null> {
+  const data = encodeFunctionData({
+    abi: MORPHO_ORACLE_ABI,
+    functionName: 'price',
+  });
+  const raw = await provider.request({
+    method: 'eth_call',
+    params: [{ to: oracleAddress, data }, 'latest'],
+  });
+  if (typeof raw !== 'string' || !raw.startsWith('0x') || raw.length < 66) {
+    return null;
+  }
+  const priceRaw = decodeFunctionResult({
+    abi: MORPHO_ORACLE_ABI,
+    functionName: 'price',
+    data: raw as Hex,
+  });
+  if (priceRaw <= 0n) return null;
+  const scaleDecimals = 36 + loanDecimals - collateralDecimals;
+  const parsed = Number(formatUnits(priceRaw, scaleDecimals));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * Attempts an on-chain oracle USD price lookup for non-stablecoin tokens
+ * (Ink Tydro PoolAddressesProvider.getPriceOracle() -> getAssetPrice(token),
+ * or Base Morpho Blue oracle.price()). Cleanly falls back to the static snapshot
+ * reference price and marks `priceSource: 'snapshot'` when unavailable.
+ */
+export async function fetchOnChainTokenPriceUsd(
+  provider: Eip1193Provider,
+  marketId: MarketId,
+  action: DefenseActionKind,
+): Promise<{ priceUsd: number; priceSource: PriceSource }> {
+  const cfg = MARKET_ONCHAIN_CONFIG[marketId];
+  const token = action === 'repay' ? cfg.debtToken : cfg.collateralToken;
+
+  if (token.refPriceUsd === 1) {
+    return { priceUsd: 1, priceSource: 'stablecoin' };
+  }
+
+  try {
+    if (cfg.protocol === 'tydro') {
+      const getOracleData = encodeFunctionData({
+        abi: TYDRO_ADDRESSES_PROVIDER_ABI,
+        functionName: 'getPriceOracle',
+      });
+      const rawOracle = await provider.request({
+        method: 'eth_call',
+        params: [{ to: INK_TYDRO_POOL_ADDRESSES_PROVIDER, data: getOracleData }, 'latest'],
+      });
+      if (typeof rawOracle !== 'string' || !rawOracle.startsWith('0x') || rawOracle.length < 66) {
+        return { priceUsd: token.refPriceUsd, priceSource: 'snapshot' };
+      }
+      const oracleAddr = decodeFunctionResult({
+        abi: TYDRO_ADDRESSES_PROVIDER_ABI,
+        functionName: 'getPriceOracle',
+        data: rawOracle as Hex,
+      });
+      if (!isAddress(oracleAddr) || oracleAddr.toLowerCase() === ZERO_ADDRESS) {
+        return { priceUsd: token.refPriceUsd, priceSource: 'snapshot' };
+      }
+
+      const getAssetPriceData = encodeFunctionData({
+        abi: TYDRO_PRICE_ORACLE_ABI,
+        functionName: 'getAssetPrice',
+        args: [token.address],
+      });
+      const rawPrice = await provider.request({
+        method: 'eth_call',
+        params: [{ to: getAddress(oracleAddr), data: getAssetPriceData }, 'latest'],
+      });
+      if (typeof rawPrice !== 'string' || !rawPrice.startsWith('0x') || rawPrice.length < 66) {
+        return { priceUsd: token.refPriceUsd, priceSource: 'snapshot' };
+      }
+      const priceBase = decodeFunctionResult({
+        abi: TYDRO_PRICE_ORACLE_ABI,
+        functionName: 'getAssetPrice',
+        data: rawPrice as Hex,
+      });
+      const priceUsd = Number(formatUnits(priceBase, 8));
+      if (Number.isFinite(priceUsd) && priceUsd > 0) {
+        return { priceUsd, priceSource: 'oracle' };
+      }
+      return { priceUsd: token.refPriceUsd, priceSource: 'snapshot' };
+    }
+
+    // Morpho Blue on Base
+    if (cfg.morphoParams) {
+      if (cfg.debtToken.refPriceUsd === 1 && action === 'add_collateral') {
+        const priceUsd = await readMorphoOraclePriceScaled(
+          provider,
+          cfg.morphoParams.oracle,
+          cfg.debtToken.decimals,
+          cfg.collateralToken.decimals,
+        );
+        if (priceUsd !== null) {
+          return { priceUsd, priceSource: 'oracle' };
+        }
+      } else if (cfg.marketId === 'morpho-cbbtc-weth') {
+        const wethUsdcOracle = MARKET_ONCHAIN_CONFIG['morpho-weth-usdc'].morphoParams?.oracle;
+        if (wethUsdcOracle) {
+          const wethUsd = await readMorphoOraclePriceScaled(provider, wethUsdcOracle, 6, 18);
+          if (wethUsd !== null) {
+            if (action === 'repay') {
+              return { priceUsd: wethUsd, priceSource: 'oracle' };
+            }
+            const cbbtcInWeth = await readMorphoOraclePriceScaled(
+              provider,
+              cfg.morphoParams.oracle,
+              cfg.debtToken.decimals,
+              cfg.collateralToken.decimals,
+            );
+            if (cbbtcInWeth !== null) {
+              const cbbtcUsd = cbbtcInWeth * wethUsd;
+              if (Number.isFinite(cbbtcUsd) && cbbtcUsd > 0) {
+                return { priceUsd: cbbtcUsd, priceSource: 'oracle' };
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Clean fallback to static snapshot reference price
+  }
+
+  return { priceUsd: token.refPriceUsd, priceSource: 'snapshot' };
 }
 
 function parseHexBigInt(raw: unknown, fallback = 0n): bigint {
@@ -556,10 +740,62 @@ function isLikelyAllowanceRevert(reason: string): boolean {
   );
 }
 
+export type SimulationFailureKind =
+  | 'no_debt'
+  | 'insufficient_balance'
+  | 'user_rejected'
+  | 'reverted';
+
+export function classifySimulationFailure(
+  reason: string,
+  action: DefenseActionKind,
+): SimulationFailureKind {
+  const lower = reason.toLowerCase();
+
+  if (
+    lower.includes('user rejected') ||
+    lower.includes('user denied') ||
+    lower.includes('signature rejected') ||
+    lower.includes('cancelled') ||
+    lower.includes('canceled') ||
+    lower.includes('4001')
+  ) {
+    return 'user_rejected';
+  }
+
+  if (
+    (lower.includes('insufficient') && lower.includes('balance')) ||
+    lower.includes('erc20insufficientbalance') ||
+    lower.includes('transfer amount exceeds balance')
+  ) {
+    return 'insufficient_balance';
+  }
+
+  if (
+    lower.includes('no debt') ||
+    lower.includes('no_debt') ||
+    lower.includes('variable debt') ||
+    lower.includes('current debt') ||
+    lower.includes('nothing to repay') ||
+    lower.includes('zero debt') ||
+    /\berror\s*39\b/.test(lower) ||
+    /reverted.*:\s*39\b/.test(lower) ||
+    (action === 'repay' &&
+      (lower.includes('arithmetic underflow') || lower.includes('borrowshares')))
+  ) {
+    return 'no_debt';
+  }
+
+  return 'reverted';
+}
+
 export interface SimulationOutput {
   encodedTx: EncodedDefenseTx;
   approveCalldata: Hex | null;
   needsApproval: boolean;
+  defenseSimulated: boolean;
+  priceSource: PriceSource;
+  resolvedPriceUsd: number;
   allowanceRaw: bigint;
   balanceRaw?: bigint;
   gasLimit: bigint;
@@ -596,6 +832,13 @@ export type DrawerTxState =
     }
   | {
       status: 'pending';
+      account: Address;
+      simulation: SimulationOutput;
+      txHash: Hex;
+      step: 'approve' | 'defense';
+    }
+  | {
+      status: 'tx_timeout';
       account: Address;
       simulation: SimulationOutput;
       txHash: Hex;
@@ -692,18 +935,23 @@ export interface RunSimulationParams {
   action: DefenseActionKind;
   exactAmount: bigint;
   targetHf: number;
+  priceSource?: PriceSource;
+  resolvedPriceUsd?: number;
   nowMs?: () => number;
 }
 
 export type RunSimulationResult =
   | { ok: true; simulation: SimulationOutput }
-  | { ok: false; reason: string; balanceRaw?: bigint };
+  | { ok: false; wrongChain: true; actualChainId: number; reason: string }
+  | { ok: false; wrongChain?: false; reason: string; balanceRaw?: bigint };
 
 /**
  * Runs real EIP-1193 read + simulation calls:
+ * 0) Re-verifies `eth_chainId` matches the selected market chain (57073 / 8453)
  * 1) ERC-20 balanceOf & allowance via eth_call
  * 2) Defense eth_call & eth_estimateGas (with real ERC-8021 suffixed calldata)
- * 3) If approval is needed, encodes exact-amount approve(spender, exactAmount) (never maxUint256)
+ * 3) If approval is needed and defense reverts on allowance, simulates exact-amount approve only
+ *    and marks `defenseSimulated: false` (requiring mandatory defense re-sim after approve confirms)
  * 4) Computes USD network fee from eth_estimateGas * eth_gasPrice
  */
 export async function runDefenseSimulation(
@@ -725,6 +973,22 @@ export async function runDefenseSimulation(
   }
 
   const network = CHAIN_NETWORK_META[encodedTx.chain];
+
+  // 0) Mandatory eth_chainId guard before any on-chain read or simulation call
+  const chainCheck = await verifyProviderChainId(provider, network.chainId);
+  if (!chainCheck.ok) {
+    return {
+      ok: false,
+      wrongChain: true,
+      actualChainId: chainCheck.actualChainId,
+      reason: `Wallet is on chain #${chainCheck.actualChainId}, expected ${network.name} (${network.chainId})`,
+    };
+  }
+
+  const priceSource: PriceSource =
+    params.priceSource ?? (encodedTx.token.refPriceUsd === 1 ? 'stablecoin' : 'snapshot');
+  const resolvedPriceUsd = params.resolvedPriceUsd ?? encodedTx.token.refPriceUsd;
+
   let balanceRaw: bigint | undefined;
   let allowanceRaw = 0n;
 
@@ -791,6 +1055,7 @@ export async function runDefenseSimulation(
   // 4) Simulate defense transaction via eth_call + eth_estimateGas
   let defenseGas = 0n;
   let approveGas = 0n;
+  let defenseSimulated = false;
 
   const defenseTxReq = {
     from: account,
@@ -809,11 +1074,13 @@ export async function runDefenseSimulation(
       params: [defenseTxReq],
     });
     defenseGas = parseHexBigInt(estRaw, 185_000n);
+    defenseSimulated = true;
   } catch (err) {
     const reason = extractRpcErrorMessage(err);
     if (needsApproval && approveCalldata && isLikelyAllowanceRevert(reason)) {
       // Contract reverted specifically due to missing ERC-20 allowance while balance is sufficient.
-      // Simulate the exact-amount approve step via eth_call + eth_estimateGas.
+      // Simulate the exact-amount approve step via eth_call + eth_estimateGas; defense TX itself
+      // remains unsimulated until approval confirms on-chain.
       try {
         const approveTxReq = {
           from: account,
@@ -830,6 +1097,7 @@ export async function runDefenseSimulation(
         });
         approveGas = parseHexBigInt(approveEstRaw, 52_000n);
         defenseGas = 185_000n;
+        defenseSimulated = false;
       } catch (approveErr) {
         return { ok: false, reason: extractRpcErrorMessage(approveErr), balanceRaw };
       }
@@ -878,6 +1146,9 @@ export async function runDefenseSimulation(
       encodedTx,
       approveCalldata,
       needsApproval,
+      defenseSimulated,
+      priceSource,
+      resolvedPriceUsd,
       allowanceRaw,
       balanceRaw,
       gasLimit: totalGas,
@@ -889,12 +1160,14 @@ export async function runDefenseSimulation(
   };
 }
 
+export type ReceiptWaitStatus = 'success' | 'reverted' | 'timeout';
+
 export async function waitForTransactionReceipt(
   provider: Eip1193Provider,
   txHash: Hex,
   maxAttempts = 45,
   intervalMs = 1000,
-): Promise<{ status: 'success' | 'reverted' }> {
+): Promise<{ status: ReceiptWaitStatus }> {
   for (let i = 0; i < maxAttempts; i += 1) {
     try {
       const receipt = (await provider.request({
@@ -912,5 +1185,37 @@ export async function waitForTransactionReceipt(
     }
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  return { status: 'success' };
+  return { status: 'timeout' };
+}
+
+export type PostApproveOutcome =
+  | { status: 'reverted' }
+  | { status: 'timeout' }
+  | { status: 'resimulated'; result: RunSimulationResult };
+
+/**
+ * Waits for the 1/2 approve receipt and, ONLY on confirmed `status === 'success'`,
+ * runs a mandatory real defense TX re-simulation before 2/2 Sign can be enabled.
+ */
+export async function confirmApprovalAndResimulate(
+  params: RunSimulationParams & {
+    approveTxHash: Hex;
+    maxAttempts?: number;
+    intervalMs?: number;
+  },
+): Promise<PostApproveOutcome> {
+  const receipt = await waitForTransactionReceipt(
+    params.provider,
+    params.approveTxHash,
+    params.maxAttempts,
+    params.intervalMs,
+  );
+  if (receipt.status === 'reverted') {
+    return { status: 'reverted' };
+  }
+  if (receipt.status === 'timeout') {
+    return { status: 'timeout' };
+  }
+  const result = await runDefenseSimulation(params);
+  return { status: 'resimulated', result };
 }

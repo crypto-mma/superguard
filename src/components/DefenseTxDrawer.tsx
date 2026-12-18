@@ -4,7 +4,9 @@ import {
   CHAIN_NETWORK_META,
   MARKET_ONCHAIN_CONFIG,
   canSignTransaction,
+  classifySimulationFailure,
   expireSimulationIfStale,
+  fetchOnChainTokenPriceUsd,
   formatNetworkFeeUsd,
   formatTokenAmountDisplay,
   getBuilderCode,
@@ -17,14 +19,24 @@ import {
   shortenAddress,
   switchWalletChain,
   usdToExactTokenAmount,
+  verifyProviderChainId,
   waitForTransactionReceipt,
   type DefenseActionKind,
   type DrawerTxState,
+  type PriceSource,
 } from '../lib/defenseTx';
 import type { CopySet } from '../lib/i18n';
 import type { MarketConfig } from '../lib/markets';
 import { formatHf, formatUsd, type PositionAnalysis, type RiskTier } from '../lib/math';
-import { CheckIcon, CloseIcon, CopyIcon, ExternalLinkIcon, InfoIcon, LockIcon } from './Icons';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  LockIcon,
+} from './Icons';
 import { buildRulerSegments, computeMarkerPct } from './riskStyles';
 
 interface DefenseTxDrawerProps {
@@ -55,7 +67,13 @@ export function DefenseTxDrawer({
 }: DefenseTxDrawerProps) {
   const [txState, setTxState] = useState<DrawerTxState>({ status: 'disconnected' });
   const [builderInfoOpen, setBuilderInfoOpen] = useState(false);
+  const [techDetailOpen, setTechDetailOpen] = useState(false);
   const [addressCopied, setAddressCopied] = useState(false);
+  const [oraclePrice, setOraclePrice] = useState<{
+    key: string;
+    priceUsd: number;
+    priceSource: PriceSource;
+  } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   const onChainCfg = MARKET_ONCHAIN_CONFIG[market.id];
@@ -63,9 +81,25 @@ export function DefenseTxDrawer({
   const activeToken =
     selectedAction === 'repay' ? onChainCfg.debtToken : onChainCfg.collateralToken;
   const usdAmount = selectedAction === 'repay' ? analysis.repayUsd : analysis.addCollateralUsd;
+  const priceKey = `${market.id}:${selectedAction}`;
+  const activeOraclePrice = oraclePrice && oraclePrice.key === priceKey ? oraclePrice : null;
+  const effectivePriceUsd =
+    activeToken.refPriceUsd === 1
+      ? 1
+      : (activeOraclePrice?.priceUsd ?? activeToken.refPriceUsd);
+  const effectivePriceSource: PriceSource =
+    activeToken.refPriceUsd === 1
+      ? 'stablecoin'
+      : (activeOraclePrice?.priceSource ?? 'snapshot');
+
   const exactAmount = useMemo(
-    () => usdToExactTokenAmount(usdAmount, activeToken),
-    [usdAmount, activeToken],
+    () =>
+      usdToExactTokenAmount(
+        usdAmount,
+        activeToken,
+        activeToken.refPriceUsd === 1 ? undefined : effectivePriceUsd,
+      ),
+    [usdAmount, activeToken, effectivePriceUsd],
   );
   const amountText = useMemo(
     () => formatTokenAmountDisplay(exactAmount, activeToken),
@@ -73,13 +107,14 @@ export function DefenseTxDrawer({
   );
   const builderCode = useMemo(() => getBuilderCode(), []);
 
-  const inputFingerprint = `${market.id}:${selectedAction}:${exactAmount.toString()}:${analysis.targetHf.toFixed(2)}`;
+  const inputFingerprint = `${market.id}:${selectedAction}:${usdAmount.toFixed(2)}:${analysis.targetHf.toFixed(2)}`;
   const prevFingerprintRef = useRef<string>(inputFingerprint);
 
   // If calculator inputs change while a passed simulation is displayed, mark it stale immediately.
   useEffect(() => {
     if (prevFingerprintRef.current !== inputFingerprint) {
       prevFingerprintRef.current = inputFingerprint;
+      setTechDetailOpen(false);
       setTxState((prev) => markStateStaleOnInputChange(prev));
     }
   }, [inputFingerprint]);
@@ -114,25 +149,61 @@ export function DefenseTxDrawer({
   }, []);
 
   const executeSimulation = useCallback(
-    async (account: `0x${string}`) => {
+    async (account: `0x${string}`, options?: { postApproveTxHash?: Hex }) => {
       const provider = getInjectedEip1193Provider();
       if (!provider) {
         setTxState({ status: 'disconnected', noWalletDetected: true });
         return;
       }
 
+      // Mandatory eth_chainId re-check before any simulation call
+      const chainCheck = await verifyProviderChainId(provider, networkMeta.chainId);
+      if (!chainCheck.ok) {
+        setTxState({
+          status: 'wrong_chain',
+          account,
+          actualChainId: chainCheck.actualChainId,
+        });
+        return;
+      }
+
+      setTechDetailOpen(false);
       setTxState({ status: 'simulating', account });
+
+      // Attempt live on-chain oracle price lookup for non-stablecoins (clean fallback to snapshot ref)
+      const priceInfo = await fetchOnChainTokenPriceUsd(provider, market.id, selectedAction);
+      setOraclePrice({
+        key: priceKey,
+        priceUsd: priceInfo.priceUsd,
+        priceSource: priceInfo.priceSource,
+      });
+
+      const resolvedExactAmount = usdToExactTokenAmount(
+        usdAmount,
+        activeToken,
+        priceInfo.priceSource === 'stablecoin' ? undefined : priceInfo.priceUsd,
+      );
 
       const result = await runDefenseSimulation({
         provider,
         account,
         marketId: market.id,
         action: selectedAction,
-        exactAmount,
+        exactAmount: resolvedExactAmount,
         targetHf: analysis.targetHf,
+        priceSource: priceInfo.priceSource,
+        resolvedPriceUsd: priceInfo.priceUsd,
       });
 
       if (!result.ok) {
+        if (result.wrongChain) {
+          setTxState({
+            status: 'wrong_chain',
+            account,
+            actualChainId: result.actualChainId,
+          });
+          return;
+        }
         setTxState({
           status: 'failed',
           account,
@@ -142,14 +213,29 @@ export function DefenseTxDrawer({
         return;
       }
 
+      const approvalStep = result.simulation.needsApproval
+        ? 'approve_needed'
+        : options?.postApproveTxHash && result.simulation.defenseSimulated
+          ? 'approved_ready'
+          : 'none';
+
       setTxState({
         status: 'passed',
         account,
         simulation: result.simulation,
-        approvalStep: result.simulation.needsApproval ? 'approve_needed' : 'none',
+        approvalStep,
+        approveTxHash: options?.postApproveTxHash,
       });
     },
-    [analysis.targetHf, exactAmount, market.id, selectedAction],
+    [
+      activeToken,
+      analysis.targetHf,
+      market.id,
+      networkMeta.chainId,
+      priceKey,
+      selectedAction,
+      usdAmount,
+    ],
   );
 
   const handleConnectAndSimulate = useCallback(async () => {
@@ -247,21 +333,19 @@ export function DefenseTxDrawer({
           });
           return;
         }
+        if (receipt.status === 'timeout') {
+          setTxState({
+            status: 'tx_timeout',
+            account,
+            simulation,
+            txHash: approveTxHash,
+            step: 'approve',
+          });
+          return;
+        }
 
-        // Approval confirmed: move to step 2/2 ready to sign defense tx
-        setTxState({
-          status: 'passed',
-          account,
-          simulation: {
-            ...simulation,
-            needsApproval: false,
-            approveCalldata: null,
-            allowanceRaw: simulation.encodedTx.exactAmount,
-            simulatedAtMs: Date.now(),
-          },
-          approvalStep: 'approved_ready',
-          approveTxHash,
-        });
+        // Approval confirmed: mandatory re-simulation of the real defense TX before 2/2 Sign
+        await executeSimulation(account, { postApproveTxHash: approveTxHash });
       } catch (err) {
         const reason =
           err instanceof Error && err.message.trim().length > 0
@@ -308,6 +392,16 @@ export function DefenseTxDrawer({
         });
         return;
       }
+      if (receipt.status === 'timeout') {
+        setTxState({
+          status: 'tx_timeout',
+          account,
+          simulation,
+          txHash,
+          step: 'defense',
+        });
+        return;
+      }
 
       setTxState({
         status: 'confirmed',
@@ -327,7 +421,7 @@ export function DefenseTxDrawer({
         balanceRaw: simulation.balanceRaw,
       });
     }
-  }, [txState]);
+  }, [executeSimulation, txState]);
 
   const handleCopyContract = useCallback(async () => {
     const addr = onChainCfg.targetContract;
@@ -373,10 +467,12 @@ export function DefenseTxDrawer({
         ? 2
         : 3;
 
+  const isFailed = txState.status === 'failed';
   const hfBeforeText = formatHf(analysis.hf);
   const hfAfterNum =
     txState.status === 'passed' ||
     txState.status === 'pending' ||
+    txState.status === 'tx_timeout' ||
     txState.status === 'confirmed'
       ? txState.simulation.hfAfter
       : analysis.targetHf;
@@ -389,6 +485,7 @@ export function DefenseTxDrawer({
   const balanceRaw =
     txState.status === 'passed' ||
     txState.status === 'pending' ||
+    txState.status === 'tx_timeout' ||
     txState.status === 'confirmed'
       ? txState.simulation.balanceRaw
       : txState.status === 'stale'
@@ -407,6 +504,7 @@ export function DefenseTxDrawer({
     if (
       txState.status === 'passed' ||
       txState.status === 'pending' ||
+      txState.status === 'tx_timeout' ||
       txState.status === 'confirmed'
     ) {
       return copy.drawerNetworkFeeAbout(formatNetworkFeeUsd(txState.simulation.networkFeeUsd));
@@ -422,6 +520,7 @@ export function DefenseTxDrawer({
   const isAlreadyApproved =
     (txState.status === 'passed' && txState.approvalStep !== 'approve_needed') ||
     txState.status === 'confirmed';
+  const isApproveNeeded = txState.status === 'passed' && txState.approvalStep === 'approve_needed';
 
   const primaryCta = (() => {
     switch (txState.status) {
@@ -468,12 +567,9 @@ export function DefenseTxDrawer({
         };
       }
       case 'failed':
-        return {
-          label: copy.drawerCtaSignDisabled,
-          disabled: true,
-          onClick: () => {},
-        };
+        return null;
       case 'stale':
+      case 'tx_timeout':
         return {
           label: copy.drawerCtaResimulate,
           disabled: false,
@@ -494,6 +590,11 @@ export function DefenseTxDrawer({
     }
   })();
 
+  const failureKind =
+    txState.status === 'failed'
+      ? classifySimulationFailure(txState.reason, selectedAction)
+      : null;
+
   return (
     <div
       role="dialog"
@@ -509,8 +610,8 @@ export function DefenseTxDrawer({
         className="fixed inset-0 bg-[#191F28]/40 transition-opacity"
       />
 
-      {/* Bottom Sheet (390px, max 90vh) / Right Drawer (1440px, 440px) */}
-      <div className="relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-t-[20px] bg-white shadow-2xl lg:h-full lg:max-h-none lg:w-[440px] lg:rounded-none lg:border-l lg:border-[#E5E8EB]">
+      {/* Bottom Sheet (390px, max 92vh) / Right Drawer (1440px, 440px) */}
+      <div className="relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-[20px] bg-white shadow-2xl lg:h-full lg:max-h-none lg:w-[440px] lg:rounded-none lg:border-l lg:border-[#E5E8EB]">
         {/* Mobile Grab Handle */}
         <div className="flex justify-center pt-2.5 pb-1 lg:hidden" aria-hidden="true">
           <div className="h-1 w-10 rounded-full bg-[#D0D5DD]" />
@@ -575,14 +676,16 @@ export function DefenseTxDrawer({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 space-y-3 overflow-y-auto px-5 py-3 lg:space-y-4 lg:py-4">
+        <div className="flex-1 space-y-2.5 overflow-y-auto px-5 py-2.5 lg:space-y-4 lg:py-5">
           {/* Before / After HF Comparison + Mini HF Ruler */}
-          <div className="rounded-xl border border-[#E5E8EB] bg-[#F8F9FB] p-3.5 lg:p-4">
+          <div className="rounded-xl border border-[#E5E8EB] bg-[#F8F9FB] p-3 lg:my-0.5 lg:p-5">
             <div className="flex items-baseline justify-between gap-2">
               <div className="text-[22px] font-bold tracking-[-0.02em] text-[#191F28] tabular-nums">
                 <span>HF {hfBeforeText}</span>
-                <span className="mx-1.5 font-semibold text-[#8B95A1]">-&gt;</span>
-                <span className="text-[#087A52]">{hfAfterText}</span>
+                <span className="mx-1.5 font-semibold text-[#8B95A1]">→</span>
+                <span className={isFailed ? 'text-[#6B7684]' : 'text-[#087A52]'}>
+                  {hfAfterText}
+                </span>
               </div>
               <span className="text-[12px] font-medium text-[#6B7684]">
                 {market.chainName} · {market.pairLabel}
@@ -590,7 +693,7 @@ export function DefenseTxDrawer({
             </div>
 
             {/* Mini HF Ruler */}
-            <div className="mt-3">
+            <div className="mt-3 lg:mt-3.5">
               <div className="relative">
                 <div className="relative flex h-2.5 overflow-hidden rounded-full border border-[#E5E8EB]">
                   {segments.map((seg, index) => (
@@ -609,7 +712,9 @@ export function DefenseTxDrawer({
                 {afterPct > beforePct && (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-[#3A4BE0]/50"
+                    className={`pointer-events-none absolute top-1/2 h-1 -translate-y-1/2 rounded-full ${
+                      isFailed ? 'bg-[#8B95A1]/35' : 'bg-[#3A4BE0]/50'
+                    }`}
                     style={{
                       left: `${beforePct}%`,
                       width: `${Math.max(2, afterPct - beforePct)}%`,
@@ -632,7 +737,11 @@ export function DefenseTxDrawer({
                   className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
                   style={{ left: `${afterPct}%` }}
                 >
-                  <div className="h-3.5 w-3.5 rounded-full border-[2.5px] border-[#3A4BE0] bg-white shadow-xs" />
+                  <div
+                    className={`h-3.5 w-3.5 rounded-full border-[2.5px] bg-white shadow-xs ${
+                      isFailed ? 'border-[#8B95A1]' : 'border-[#3A4BE0]'
+                    }`}
+                  />
                 </div>
               </div>
 
@@ -645,42 +754,44 @@ export function DefenseTxDrawer({
 
           {/* 7 Detail Rows */}
           <dl className="divide-y divide-[#F2F4F6] text-[13px]">
-            {/* 1. Contract */}
-            <div className="flex items-start justify-between gap-3 py-2 lg:py-2.5">
+            {/* 1. Contract (2 lines, Unicode ellipsis, no comma) */}
+            <div className="flex items-start justify-between gap-3 py-1.5 lg:py-2.5">
               <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowContract}</dt>
-              <dd className="flex flex-wrap items-center justify-end gap-1.5 text-right font-medium text-[#191F28]">
-                <span>{onChainCfg.contractLabel},</span>
-                <code className="font-mono-code text-[12px] text-[#191F28]">
-                  {shortenAddress(onChainCfg.targetContract)}
-                </code>
-                <button
-                  type="button"
-                  onClick={handleCopyContract}
-                  aria-label={copy.drawerCopyAddressLabel}
-                  title={addressCopied ? copy.drawerAddressCopied : copy.drawerCopyAddressLabel}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6B7684] transition-colors hover:bg-[#F2F4F6] hover:text-[#191F28]"
-                >
-                  {addressCopied ? (
-                    <CheckIcon className="h-3.5 w-3.5 text-[#087A52]" />
-                  ) : (
-                    <CopyIcon className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                <a
-                  href={getExplorerAddressUrl(market.chain, onChainCfg.targetContract)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={copy.drawerExplorerLinkLabel(networkMeta.explorerName)}
-                  title={copy.drawerExplorerLinkLabel(networkMeta.explorerName)}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6B7684] transition-colors hover:bg-[#F2F4F6] hover:text-[#191F28]"
-                >
-                  <ExternalLinkIcon className="h-3.5 w-3.5" />
-                </a>
+              <dd className="text-right">
+                <div className="font-medium text-[#191F28]">{onChainCfg.contractLabel}</div>
+                <div className="mt-0.5 flex items-center justify-end gap-1">
+                  <code className="font-mono-code text-[12px] text-[#6B7684]">
+                    {shortenAddress(onChainCfg.targetContract)}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyContract}
+                    aria-label={copy.drawerCopyAddressLabel}
+                    title={addressCopied ? copy.drawerAddressCopied : copy.drawerCopyAddressLabel}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6B7684] transition-colors hover:bg-[#F2F4F6] hover:text-[#191F28]"
+                  >
+                    {addressCopied ? (
+                      <CheckIcon className="h-3.5 w-3.5 text-[#087A52]" />
+                    ) : (
+                      <CopyIcon className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <a
+                    href={getExplorerAddressUrl(market.chain, onChainCfg.targetContract)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={copy.drawerExplorerLinkLabel(networkMeta.explorerName)}
+                    title={copy.drawerExplorerLinkLabel(networkMeta.explorerName)}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6B7684] transition-colors hover:bg-[#F2F4F6] hover:text-[#191F28]"
+                  >
+                    <ExternalLinkIcon className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               </dd>
             </div>
 
             {/* 2. Function */}
-            <div className="flex items-start justify-between gap-3 py-2 lg:py-2.5">
+            <div className="flex items-start justify-between gap-3 py-1.5 lg:py-2.5">
               <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowFunction}</dt>
               <dd className="min-w-0 text-right">
                 <code className="font-mono-code break-all text-[12px] font-medium text-[#191F28]">
@@ -690,7 +801,7 @@ export function DefenseTxDrawer({
             </div>
 
             {/* 3. You pay */}
-            <div className="flex items-start justify-between gap-3 py-2 lg:py-2.5">
+            <div className="flex items-start justify-between gap-3 py-1.5 lg:py-2.5">
               <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowYouPay}</dt>
               <dd className="text-right tabular-nums">
                 <div className="font-semibold text-[#191F28]">
@@ -709,11 +820,16 @@ export function DefenseTxDrawer({
                     )}
                   </div>
                 )}
+                {effectivePriceSource === 'snapshot' && (
+                  <div className="mt-0.5 text-[11.5px] font-normal text-[#8B95A1]">
+                    {copy.drawerSnapshotPriceNote}
+                  </div>
+                )}
               </dd>
             </div>
 
             {/* 4. Token approval */}
-            <div className="flex items-start justify-between gap-3 py-2 lg:py-2.5">
+            <div className="flex items-start justify-between gap-3 py-1.5 lg:py-2.5">
               <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowApproval}</dt>
               <dd className="text-right font-medium text-[#191F28] tabular-nums">
                 <div>{copy.drawerExactApprovalText(amountText, activeToken.symbol)}</div>
@@ -722,11 +838,16 @@ export function DefenseTxDrawer({
                     {copy.drawerAlreadyApprovedNote}
                   </div>
                 )}
+                {isApproveNeeded && (
+                  <div className="mt-0.5 text-[12px] font-normal text-[#6B7684]">
+                    {copy.drawerApprovalNeededFirstNote}
+                  </div>
+                )}
               </dd>
             </div>
 
             {/* 5. Builder code */}
-            <div className="py-2 lg:py-2.5">
+            <div className="py-1.5 lg:py-2.5">
               <div className="flex items-center justify-between gap-3">
                 <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowBuilderCode}</dt>
                 <dd className="flex items-center justify-end gap-1.5 text-right font-medium text-[#191F28]">
@@ -754,13 +875,13 @@ export function DefenseTxDrawer({
             </div>
 
             {/* 6. SuperGuard fee */}
-            <div className="flex items-center justify-between gap-3 py-2 lg:py-2.5">
+            <div className="flex items-center justify-between gap-3 py-1.5 lg:py-2.5">
               <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowSuperGuardFee}</dt>
               <dd className="font-semibold text-[#191F28] tabular-nums">$0</dd>
             </div>
 
             {/* 7. Network fee */}
-            <div className="flex items-center justify-between gap-3 py-2 lg:py-2.5">
+            <div className="flex items-center justify-between gap-3 py-1.5 lg:py-2.5">
               <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowNetworkFee}</dt>
               <dd
                 className={`text-right tabular-nums ${
@@ -774,14 +895,14 @@ export function DefenseTxDrawer({
             </div>
           </dl>
 
-          {/* Single-Lock Trust Line */}
-          <div className="flex items-start gap-2 rounded-xl border border-[#E5E8EB] bg-[#F8F9FB] px-3 py-2 text-[12px] leading-snug text-[#6B7684]">
-            <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6B7684]" />
+          {/* Single-Lock Trust Line (1 clean line) */}
+          <div className="flex items-center gap-2 rounded-xl border border-[#E5E8EB] bg-[#F8F9FB] px-3 py-2 text-[12px] leading-snug text-[#6B7684]">
+            <LockIcon className="h-3.5 w-3.5 shrink-0 text-[#6B7684]" />
             <span>{copy.drawerTrustLine(market.protocolName)}</span>
           </div>
         </div>
 
-        {/* Sticky Footer: Status Banner + Primary #3A4BE0 CTA */}
+        {/* Sticky Footer: Status Banner + Action CTA */}
         <div className="space-y-2 border-t border-[#E5E8EB] bg-white px-5 py-3 lg:space-y-2.5 lg:py-4">
           {/* State Status Line */}
           {txState.status === 'disconnected' && txState.noWalletDetected && (
@@ -810,22 +931,48 @@ export function DefenseTxDrawer({
             <div
               role="status"
               id="drawer-sim-passed-banner"
-              className="rounded-lg border border-[#087A52]/20 bg-[#087A52]/8 px-3 py-2 text-[12.5px] font-medium leading-snug text-[#087A52] tabular-nums"
+              className="rounded-lg border border-[#087A52]/20 bg-[#087A52]/8 px-3 py-2 text-[12.5px] font-medium leading-snug text-[#087A52]"
             >
-              {copy.drawerSimPassedBanner(
-                hfAfterText,
-                formatNetworkFeeUsd(txState.simulation.networkFeeUsd),
-              )}
+              {txState.simulation.defenseSimulated
+                ? copy.drawerSimPassedBanner
+                : copy.drawerSimApprovalOnlyBanner}
             </div>
           )}
 
-          {txState.status === 'failed' && (
+          {txState.status === 'failed' && failureKind !== null && (
             <div
               role="alert"
               id="drawer-sim-failed-banner"
-              className="rounded-lg border border-[#C4262D]/20 bg-[#C4262D]/8 px-3 py-2 text-[12.5px] font-medium leading-snug text-[#C4262D]"
+              className="space-y-1.5 rounded-lg border border-[#C4262D]/20 bg-[#C4262D]/8 px-3 py-2.5"
             >
-              {copy.drawerSimFailedBanner(txState.reason)}
+              <p className="text-[12.5px] font-medium leading-snug text-[#C4262D]">
+                {copy.drawerFailurePlainSummary(
+                  failureKind,
+                  activeToken.symbol,
+                  market.protocolName,
+                )}
+              </p>
+              <div>
+                <button
+                  type="button"
+                  id="drawer-tech-detail-toggle"
+                  aria-expanded={techDetailOpen}
+                  onClick={() => setTechDetailOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#6B7684] transition-colors hover:text-[#191F28]"
+                >
+                  <span>{copy.drawerTechDetailLabel}</span>
+                  <ChevronDownIcon
+                    className={`h-3 w-3 transition-transform duration-150 ${
+                      techDetailOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {techDetailOpen && (
+                  <pre className="font-mono-code mt-1.5 overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-[#E5E8EB] bg-white/80 px-2.5 py-1.5 text-[11px] leading-relaxed text-[#6B7684]">
+                    {txState.reason}
+                  </pre>
+                )}
+              </div>
             </div>
           )}
 
@@ -862,6 +1009,25 @@ export function DefenseTxDrawer({
             </div>
           )}
 
+          {txState.status === 'tx_timeout' && (
+            <div
+              role="status"
+              id="drawer-tx-timeout-banner"
+              className="space-y-1 rounded-lg border border-[#9A5200]/20 bg-[#9A5200]/8 px-3 py-2 text-[12.5px] font-medium leading-snug text-[#9A5200]"
+            >
+              <p>{copy.drawerTxTimeoutBanner}</p>
+              <a
+                href={getExplorerTxUrl(market.chain, txState.txHash)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-mono-code text-[12px] underline"
+              >
+                <span>{shortenAddress(txState.txHash)}</span>
+                <ExternalLinkIcon className="h-3 w-3" />
+              </a>
+            </div>
+          )}
+
           {txState.status === 'confirmed' && (
             <div
               role="status"
@@ -880,46 +1046,58 @@ export function DefenseTxDrawer({
             </div>
           )}
 
-          {/* Primary CTA Button */}
-          <button
-            type="button"
-            id="drawer-primary-cta"
-            disabled={primaryCta.disabled}
-            onClick={primaryCta.onClick}
-            className={`inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold transition-all duration-150 ${
-              primaryCta.disabled
-                ? 'cursor-not-allowed bg-[#E5E8EB] text-[#8B95A1]'
-                : 'bg-[#3A4BE0] text-white hover:bg-[#2F3FC9] active:scale-[0.995]'
-            }`}
-          >
-            {txState.status === 'simulating' || txState.status === 'pending' ? (
-              <span
-                aria-hidden="true"
-                className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#8B95A1] border-t-transparent"
-              />
-            ) : null}
-            <span>{primaryCta.label}</span>
-          </button>
-
-          {/* Failed State Action Links */}
-          {txState.status === 'failed' && (
-            <div className="flex items-center justify-center gap-4 pt-0.5 text-[13px] font-semibold">
+          {/* Primary CTA Button (hidden in failed state, replaced by 2 equal-weight buttons) */}
+          {primaryCta !== null && (
+            <>
               <button
                 type="button"
-                id="drawer-change-amount-link"
+                id="drawer-primary-cta"
+                disabled={primaryCta.disabled}
+                onClick={primaryCta.onClick}
+                className={`inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold transition-all duration-150 ${
+                  primaryCta.disabled
+                    ? 'cursor-not-allowed bg-[#E5E8EB] text-[#8B95A1]'
+                    : 'bg-[#3A4BE0] text-white hover:bg-[#2F3FC9] active:scale-[0.995]'
+                }`}
+              >
+                {txState.status === 'simulating' || txState.status === 'pending' ? (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#8B95A1] border-t-transparent"
+                  />
+                ) : null}
+                <span>{primaryCta.label}</span>
+              </button>
+
+              {isApproveNeeded && (
+                <p
+                  id="drawer-approve-next-hint"
+                  className="text-center text-[12px] font-medium text-[#6B7684] tabular-nums"
+                >
+                  {selectedAction === 'repay'
+                    ? copy.drawerApproveNextRepayNote(amountText, activeToken.symbol)
+                    : copy.drawerApproveNextAddNote(amountText, activeToken.symbol)}
+                </p>
+              )}
+            </>
+          )}
+
+          {/* Failed State: Two Equal-Weight Actionable Buttons */}
+          {txState.status === 'failed' && (
+            <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+              <button
+                type="button"
+                id="drawer-change-amount-btn"
                 onClick={onChangeAmount}
-                className="text-[#3A4BE0] underline-offset-2 hover:underline"
+                className="inline-flex h-11 items-center justify-center rounded-xl border-[1.5px] border-[#3A4BE0] bg-white px-3 text-[14px] font-semibold text-[#3A4BE0] transition-colors duration-150 hover:bg-[#3A4BE0]/5 active:scale-[0.995]"
               >
                 {copy.drawerChangeAmountLink}
               </button>
-              <span className="text-[#D0D5DD]" aria-hidden="true">
-                ·
-              </span>
               <button
                 type="button"
-                id="drawer-retry-sim-link"
+                id="drawer-retry-sim-btn"
                 onClick={() => void executeSimulation(txState.account)}
-                className="text-[#6B7684] underline-offset-2 hover:text-[#191F28] hover:underline"
+                className="inline-flex h-11 items-center justify-center rounded-xl border border-[#D0D5DD] bg-[#F8F9FB] px-3 text-[14px] font-semibold text-[#191F28] transition-colors duration-150 hover:bg-[#F2F4F6] active:scale-[0.995]"
               >
                 {copy.drawerRetrySimLink}
               </button>

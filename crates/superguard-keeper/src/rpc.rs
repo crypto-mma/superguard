@@ -7,9 +7,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::config::{
-    ChainId, BASE_MORPHO_BLUE, INK_TYDRO_POOL, INK_TYDRO_POOL_ADDRESSES_PROVIDER,
-    INK_TYDRO_PROTOCOL_DATA_PROVIDER,
+    ChainId, BASE_CBBTC, BASE_MORPHO_ADAPTIVE_IRM, BASE_MORPHO_BLUE,
+    BASE_MORPHO_ORACLE_CBBTC_USDC, BASE_MORPHO_ORACLE_CBBTC_WETH, BASE_MORPHO_ORACLE_WETH_USDC,
+    BASE_USDC, BASE_WETH, INK_KBTC, INK_TYDRO_POOL, INK_TYDRO_POOL_ADDRESSES_PROVIDER,
+    INK_TYDRO_PROTOCOL_DATA_PROVIDER, INK_USDC, INK_WEETH, INK_WETH,
 };
+use crate::erc8021::MorphoMarketParams;
 
 // Strictly read-only Solidity view interfaces for Ink Tydro and Base Morpho Blue.
 sol! {
@@ -18,6 +21,8 @@ sol! {
     }
 
     interface ITydroPoolView {
+        function getReservesList() external view returns (address[]);
+
         function getUserAccountData(address user) external view returns (
             uint256 totalCollateralBase,
             uint256 totalDebtBase,
@@ -97,6 +102,26 @@ pub struct MorphoMarketSnapshot {
     pub fee: u128,
 }
 
+/// Verification result for a required Ink Tydro Main Pool reserve token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TydroReserveCheck {
+    pub symbol: String,
+    pub address: Address,
+    pub registered: bool,
+}
+
+/// Verification result for a Base Morpho Blue market via `market(id)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MorphoMarketCheck {
+    pub market: String,
+    pub market_id: FixedBytes<32>,
+    pub oracle: Address,
+    pub total_supply_assets: u128,
+    pub total_borrow_assets: u128,
+    pub last_update: u128,
+    pub active: bool,
+}
+
 /// On-chain verification report for Ink Tydro and Base Morpho Blue addresses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnChainAddressReport {
@@ -109,9 +134,14 @@ pub struct OnChainAddressReport {
     pub ink_tydro_pool_code_bytes: usize,
     pub ink_protocol_data_provider: Address,
     pub ink_protocol_data_provider_code_bytes: usize,
+    pub ink_tydro_reserves_count: usize,
+    pub ink_tydro_required_reserves: Vec<TydroReserveCheck>,
+    pub ink_tydro_all_required_reserves_registered: bool,
     pub base_chain_id: u64,
     pub base_morpho_blue: Address,
     pub base_morpho_blue_code_bytes: usize,
+    pub base_morpho_markets: Vec<MorphoMarketCheck>,
+    pub base_morpho_all_markets_active: bool,
 }
 
 /// Strictly read-only HTTP JSON-RPC client built on `alloy`.
@@ -213,6 +243,15 @@ impl ReadOnlyRpcClient {
         Ok(decoded)
     }
 
+    /// Query Ink Tydro `Pool.getReservesList()` via read-only `eth_call`.
+    pub async fn fetch_tydro_reserves_list(&self, pool: Address) -> Result<Vec<Address>, RpcError> {
+        let calldata = Bytes::from(ITydroPoolView::getReservesListCall {}.abi_encode());
+        let raw = self.dry_run_eth_call(None, pool, calldata).await?;
+        let reserves = ITydroPoolView::getReservesListCall::abi_decode_returns(&raw)
+            .map_err(|e| RpcError::AbiDecode(e.to_string()))?;
+        Ok(reserves)
+    }
+
     /// Query Ink Tydro `Pool.getUserAccountData(user)` via read-only `eth_call`.
     pub async fn fetch_tydro_account(
         &self,
@@ -289,7 +328,8 @@ impl ReadOnlyRpcClient {
     }
 }
 
-/// Perform a read-only live verification of canonical Ink Tydro and Base Morpho Blue addresses.
+/// Perform a read-only live verification of canonical Ink Tydro and Base Morpho Blue addresses,
+/// Ink Tydro Main Pool reserves (`getReservesList()`), and Base Morpho Blue markets (`market(id)`).
 pub async fn verify_live_canonical_addresses(
     ink_rpc_url: &str,
     base_rpc_url: &str,
@@ -304,9 +344,77 @@ pub async fn verify_live_canonical_addresses(
         .await?;
     let ink_pool_code = ink.get_code_len(resolved_pool).await?;
     let ink_pdp_code = ink.get_code_len(INK_TYDRO_PROTOCOL_DATA_PROVIDER).await?;
+    let reserves = ink.fetch_tydro_reserves_list(resolved_pool).await?;
+
+    let required_tokens = [
+        ("kBTC", INK_KBTC),
+        ("USDC", INK_USDC),
+        ("WETH", INK_WETH),
+        ("weETH", INK_WEETH),
+    ];
+    let ink_tydro_required_reserves: Vec<TydroReserveCheck> = required_tokens
+        .into_iter()
+        .map(|(symbol, address)| TydroReserveCheck {
+            symbol: symbol.to_string(),
+            address,
+            registered: reserves.contains(&address),
+        })
+        .collect();
+    let ink_tydro_all_required_reserves_registered = ink_tydro_required_reserves
+        .iter()
+        .all(|item| item.registered);
 
     let base_chain_id = base.verify_chain_id(ChainId::Base).await?;
     let base_morpho_code = base.get_code_len(BASE_MORPHO_BLUE).await?;
+
+    let morpho_specs = [
+        (
+            "morpho-cbbtc-usdc",
+            MorphoMarketParams {
+                loan_token: BASE_USDC,
+                collateral_token: BASE_CBBTC,
+                oracle: BASE_MORPHO_ORACLE_CBBTC_USDC,
+                irm: BASE_MORPHO_ADAPTIVE_IRM,
+                lltv: U256::from(860_000_000_000_000_000_u128),
+            },
+        ),
+        (
+            "morpho-weth-usdc",
+            MorphoMarketParams {
+                loan_token: BASE_USDC,
+                collateral_token: BASE_WETH,
+                oracle: BASE_MORPHO_ORACLE_WETH_USDC,
+                irm: BASE_MORPHO_ADAPTIVE_IRM,
+                lltv: U256::from(860_000_000_000_000_000_u128),
+            },
+        ),
+        (
+            "morpho-cbbtc-weth",
+            MorphoMarketParams {
+                loan_token: BASE_WETH,
+                collateral_token: BASE_CBBTC,
+                oracle: BASE_MORPHO_ORACLE_CBBTC_WETH,
+                irm: BASE_MORPHO_ADAPTIVE_IRM,
+                lltv: U256::from(915_000_000_000_000_000_u128),
+            },
+        ),
+    ];
+
+    let mut base_morpho_markets = Vec::with_capacity(morpho_specs.len());
+    for (label, params) in morpho_specs {
+        let market_id = params.market_id();
+        let snap = base.fetch_morpho_market(BASE_MORPHO_BLUE, market_id).await?;
+        base_morpho_markets.push(MorphoMarketCheck {
+            market: label.to_string(),
+            market_id,
+            oracle: params.oracle,
+            total_supply_assets: snap.total_supply_assets,
+            total_borrow_assets: snap.total_borrow_assets,
+            last_update: snap.last_update,
+            active: snap.last_update > 0,
+        });
+    }
+    let base_morpho_all_markets_active = base_morpho_markets.iter().all(|m| m.active);
 
     Ok(OnChainAddressReport {
         ink_chain_id,
@@ -318,9 +426,14 @@ pub async fn verify_live_canonical_addresses(
         ink_tydro_pool_code_bytes: ink_pool_code,
         ink_protocol_data_provider: INK_TYDRO_PROTOCOL_DATA_PROVIDER,
         ink_protocol_data_provider_code_bytes: ink_pdp_code,
+        ink_tydro_reserves_count: reserves.len(),
+        ink_tydro_required_reserves,
+        ink_tydro_all_required_reserves_registered,
         base_chain_id,
         base_morpho_blue: BASE_MORPHO_BLUE,
         base_morpho_blue_code_bytes: base_morpho_code,
+        base_morpho_markets,
+        base_morpho_all_markets_active,
     })
 }
 

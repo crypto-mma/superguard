@@ -16,13 +16,16 @@ use superguard_keeper::math::{
     drop_buffer, health_factor, liquidation_prob, min_repay_usd, min_supply_usd, morpho_lif,
 };
 use superguard_keeper::{
-    build_guarded_calldata, evaluate_hysteresis, validate_allowlisted_selector, AlertReason,
-    ChainId, CooldownOrCapKind, DecisionOutcome, DefenseAction, DefenseStrategy, DefenseTier,
-    Erc8021Error, HaltReason, HysteresisDecision, HysteresisInput, HysteresisState, KeeperConfig,
-    KeeperEngine, MarketMode, MorphoMarketParams, PositionGuardRegistry, PositionSnapshot,
-    ProtocolCallContext, ProtocolKind, ReadOnlyRpcClient, SimulationClient, SimulationRequest,
-    SimulationResult, BASE_MORPHO_BLUE, ERC8021_MARKER, ERC8021_SCHEMA_ID_CANONICAL,
-    INK_TYDRO_POOL, INK_TYDRO_POOL_ADDRESSES_PROVIDER, INK_TYDRO_PROTOCOL_DATA_PROVIDER,
+    build_guarded_calldata, check_g5_target_address, evaluate_hysteresis,
+    validate_allowlisted_selector, AlertReason, ChainId, CooldownOrCapKind, DecisionOutcome,
+    DefenseAction, DefenseStrategy, DefenseTier, Erc8021Error, HaltReason, HysteresisDecision,
+    HysteresisInput, HysteresisState, KeeperConfig, KeeperEngine, MarketMode, MorphoMarketParams,
+    PositionGuardRegistry, PositionSnapshot, ProtocolCallContext, ProtocolKind, ReadOnlyRpcClient,
+    SimulationClient, SimulationRequest, SimulationResult, BASE_CBBTC, BASE_MORPHO_ADAPTIVE_IRM,
+    BASE_MORPHO_BLUE, BASE_MORPHO_MARKET_ID_CBBTC_WETH, BASE_MORPHO_ORACLE_CBBTC_USDC,
+    BASE_MORPHO_ORACLE_CBBTC_WETH, BASE_USDC, BASE_WETH, ERC8021_MARKER,
+    ERC8021_SCHEMA_ID_CANONICAL, INK_KBTC, INK_TYDRO_POOL, INK_TYDRO_POOL_ADDRESSES_PROVIDER,
+    INK_TYDRO_PROTOCOL_DATA_PROVIDER, INK_USDC, INK_WEETH, INK_WETH,
 };
 
 struct FixedSimClient {
@@ -70,19 +73,19 @@ fn sample_other_user() -> Address {
 }
 
 fn sample_usdc() -> Address {
-    address!("833589fCD6eDb6E08f4c7C32D4f71b54bdA02913")
+    INK_USDC
 }
 
 fn sample_kbtc() -> Address {
-    address!("73E0C0d45E048D25Fc26Fa3157b0aA0872Db9a6B")
+    INK_KBTC
 }
 
 fn sample_morpho_params() -> MorphoMarketParams {
     MorphoMarketParams {
-        loan_token: sample_usdc(),
-        collateral_token: address!("cbB7C0000aB88B473b1f5aFd9ef808440eed33Bf"),
-        oracle: address!("663BECd10daE6C4A3Dcd89F1d76c1174199639B9"),
-        irm: address!("46415998764C29aB2a25CbeA6254146D50D22687"),
+        loan_token: BASE_USDC,
+        collateral_token: BASE_CBBTC,
+        oracle: BASE_MORPHO_ORACLE_CBBTC_USDC,
+        irm: BASE_MORPHO_ADAPTIVE_IRM,
         lltv: U256::from(860_000_000_000_000_000_u128),
     }
 }
@@ -890,25 +893,117 @@ async fn test_end_to_end_keeper_dry_run_tydro_and_morpho_json_audit_log() {
 }
 
 #[tokio::test]
+async fn test_g5_rejects_spoofed_target_contract_address() {
+    let spoofed = address!("dead00000000000000000000000000000000beef");
+
+    // Direct G5 target check rejects spoofed addresses for both protocols.
+    assert!(matches!(
+        check_g5_target_address(ProtocolKind::TydroAaveV3, spoofed),
+        Err(HaltReason::UnexpectedTargetContract {
+            protocol: ProtocolKind::TydroAaveV3,
+            actual,
+            expected,
+        }) if actual == spoofed && expected == INK_TYDRO_POOL
+    ));
+    assert!(matches!(
+        check_g5_target_address(ProtocolKind::MorphoBlue, spoofed),
+        Err(HaltReason::UnexpectedTargetContract {
+            protocol: ProtocolKind::MorphoBlue,
+            actual,
+            expected,
+        }) if actual == spoofed && expected == BASE_MORPHO_BLUE
+    ));
+
+    // End-to-end KeeperEngine::evaluate halts on spoofed Tydro pool even in Tier 3 Emergency.
+    let engine = KeeperEngine::new(KeeperConfig::default());
+    let sim = FixedSimClient::improving(0.30);
+
+    let mut spoofed_tydro = sample_tydro_snapshot("ink-spoof-1", 10_000.0, 8_200.0, 100, 1_000);
+    if let ProtocolCallContext::TydroAaveV3 { ref mut pool, .. } = spoofed_tydro.protocol_ctx {
+        *pool = spoofed;
+    }
+    let res_tydro = engine.evaluate(&spoofed_tydro, &sim).await;
+    assert!(matches!(
+        res_tydro.outcome,
+        DecisionOutcome::Halted {
+            tier: DefenseTier::Tier3Emergency,
+            reason: HaltReason::UnexpectedTargetContract {
+                protocol: ProtocolKind::TydroAaveV3,
+                actual,
+                expected,
+            },
+        } if actual == spoofed && expected == INK_TYDRO_POOL
+    ));
+
+    // End-to-end KeeperEngine::evaluate halts on spoofed Morpho Blue singleton too.
+    let mut spoofed_morpho = sample_morpho_snapshot("base-spoof-1", 10_000.0, 8_100.0, 100, 1_000);
+    if let ProtocolCallContext::MorphoBlue { ref mut morpho, .. } = spoofed_morpho.protocol_ctx {
+        *morpho = spoofed;
+    }
+    let res_morpho = engine.evaluate(&spoofed_morpho, &sim).await;
+    assert!(matches!(
+        res_morpho.outcome,
+        DecisionOutcome::Halted {
+            tier: DefenseTier::Tier3Emergency,
+            reason: HaltReason::UnexpectedTargetContract {
+                protocol: ProtocolKind::MorphoBlue,
+                actual,
+                expected,
+            },
+        } if actual == spoofed && expected == BASE_MORPHO_BLUE
+    ));
+}
+
+#[tokio::test]
 async fn test_canonical_chain_and_contract_constants_and_rpc_url_validation() {
     assert_eq!(ChainId::Ink.as_u64(), 57073);
     assert_eq!(ChainId::Base.as_u64(), 8453);
     assert_eq!(
         INK_TYDRO_POOL,
-        address!("BfF9343Df8680Fa4B7a04a3F0265965a5fEb60c4")
+        address!("2816cf15F6d2A220E789aA011D5EE4eB6c47FEbA")
     );
     assert_eq!(
         INK_TYDRO_POOL_ADDRESSES_PROVIDER,
-        address!("971E5b3cD02E6cCB5C0F4dA3D165aC1d979499b8")
+        address!("4172E6aAEC070ACB31aaCE343A58c93E4C70f44D")
     );
     assert_eq!(
         INK_TYDRO_PROTOCOL_DATA_PROVIDER,
-        address!("91F1430839de4a8b53b9B1fd2A869F7aDAFdA803")
+        address!("96086C25d13943C80Ff9a19791a40Df6aFC08328")
+    );
+    assert_eq!(
+        INK_KBTC,
+        address!("73E0C0d45E048D25Fc26Fa3159b0aA04BfA4Db98")
+    );
+    assert_eq!(
+        INK_USDC,
+        address!("2D270e6886d130D724215A266106e6832161EAEd")
+    );
+    assert_eq!(
+        INK_WETH,
+        address!("4200000000000000000000000000000000000006")
+    );
+    assert_eq!(
+        INK_WEETH,
+        address!("A3D68b74bF0528fdD07263c60d6488749044914b")
     );
     assert_eq!(
         BASE_MORPHO_BLUE,
         address!("BBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb")
     );
+    assert_eq!(
+        BASE_MORPHO_ORACLE_CBBTC_WETH,
+        address!("10b95702a0ce895972C91e432C4f7E19811D320E")
+    );
+
+    // Verify Base Morpho Blue cbBTC/WETH marketId matches canonical verified ID.
+    let cbbtc_weth = MorphoMarketParams {
+        loan_token: BASE_WETH,
+        collateral_token: BASE_CBBTC,
+        oracle: BASE_MORPHO_ORACLE_CBBTC_WETH,
+        irm: BASE_MORPHO_ADAPTIVE_IRM,
+        lltv: U256::from(915_000_000_000_000_000_u128),
+    };
+    assert_eq!(cbbtc_weth.market_id(), BASE_MORPHO_MARKET_ID_CBBTC_WETH);
 
     // Invalid RPC URL fails cleanly before network I/O
     let bad_client = ReadOnlyRpcClient::new("not-a-valid-url");

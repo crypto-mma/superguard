@@ -15,7 +15,7 @@ Live app: [https://crypto-mma.github.io/superguard/](https://crypto-mma.github.i
 
 | Component | Path | Purpose |
 | --- | --- | --- |
-| Calculator & Optional TX Drawer | `src/` (`src/lib/defenseTx.ts`, `src/components/DefenseTxDrawer.tsx`) | No-wallet calculator + optional viem & `ox/erc8021` preview/simulation drawer (Ink Tydro Pool `0xBfF9343Df8680Fa4B7a04a3F0265965a5fEb60c4`, Base Morpho Blue `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb`). |
+| Calculator & Optional TX Drawer | `src/` (`src/lib/defenseTx.ts`, `src/components/DefenseTxDrawer.tsx`) | No-wallet calculator + optional viem & `ox/erc8021` preview/simulation drawer (Ink Tydro Main Pool `0x2816cf15F6d2A220E789aA011D5EE4eB6c47FEbA`, Base Morpho Blue `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb`). |
 | Rust Keeper Engine | `crates/superguard-keeper/` | Fable 5.2 risk math, hysteresis state machine, G1-G5 hard guards, `alloy` ABI + ERC-8021 Schema 0 encoder/decoder, read-only RPC verifier (`rpc_check`). |
 
 ### Base Builder Code Attribution (ERC-8021)

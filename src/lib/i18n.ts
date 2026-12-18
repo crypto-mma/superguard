@@ -1,3 +1,4 @@
+import type { SimulationFailureKind } from './defenseTx';
 import type { VolRegime } from './markets';
 import type { RiskTier } from './math';
 import type { Lang } from './urlState';
@@ -67,8 +68,12 @@ export interface CopySet {
   drawerRowSuperGuardFee: string;
   drawerRowNetworkFee: string;
   drawerBalanceLabel: (balanceText: string, symbol: string) => string;
+  drawerSnapshotPriceNote: string;
   drawerExactApprovalText: (amountText: string, symbol: string) => string;
   drawerAlreadyApprovedNote: string;
+  drawerApprovalNeededFirstNote: string;
+  drawerApproveNextRepayNote: (amountText: string, symbol: string) => string;
+  drawerApproveNextAddNote: (amountText: string, symbol: string) => string;
   drawerBuilderCodeTag: string;
   drawerBuilderCodeInfoBtn: string;
   drawerBuilderCodeDesc: string;
@@ -89,8 +94,15 @@ export interface CopySet {
   drawerCtaDone: string;
   drawerNoWalletDetected: string;
   drawerWrongChainBanner: (actualChainId: number, expectedChainName: string, expectedChainId: number) => string;
-  drawerSimPassedBanner: (hfAfterText: string, feeText: string) => string;
-  drawerSimFailedBanner: (reason: string) => string;
+  drawerSimPassedBanner: string;
+  drawerSimApprovalOnlyBanner: string;
+  drawerFailurePlainSummary: (
+    kind: SimulationFailureKind,
+    symbol: string,
+    protocol: string,
+  ) => string;
+  drawerTechDetailLabel: string;
+  drawerTxTimeoutBanner: string;
   drawerStaleTimeoutBanner: string;
   drawerStaleInputBanner: string;
   drawerPendingApproveBanner: string;
@@ -192,8 +204,12 @@ const EN_COPY: CopySet = {
   drawerRowSuperGuardFee: 'SuperGuard fee',
   drawerRowNetworkFee: 'Network fee',
   drawerBalanceLabel: (balanceText, symbol) => `Balance: ${balanceText} ${symbol}`,
+  drawerSnapshotPriceNote: 'Estimated using snapshot reference price',
   drawerExactApprovalText: (amountText, symbol) => `Exact ${amountText} ${symbol}, not unlimited`,
   drawerAlreadyApprovedNote: 'Already approved',
+  drawerApprovalNeededFirstNote: 'Needed first',
+  drawerApproveNextRepayNote: (amountText, symbol) => `Next: 2/2 Repay ${amountText} ${symbol}`,
+  drawerApproveNextAddNote: (amountText, symbol) => `Next: 2/2 Add ${amountText} ${symbol}`,
   drawerBuilderCodeTag: 'ERC-8021 tag attached',
   drawerBuilderCodeInfoBtn: 'Details',
   drawerBuilderCodeDesc:
@@ -202,7 +218,7 @@ const EN_COPY: CopySet = {
   drawerNetworkFeeEstimating: 'Estimating...',
   drawerNetworkFeeAbout: (feeText) => `About ${feeText}`,
   drawerTrustLine: (protocol) =>
-    `Non-custodial · Calls the official ${protocol} contract directly · No SuperGuard fee`,
+    `Non-custodial · Calls the official ${protocol} contract directly`,
   drawerCtaConnect: 'Connect wallet to simulate',
   drawerCtaSwitchChain: (chainName) => `Switch to ${chainName}`,
   drawerCtaSimulating: 'Simulating...',
@@ -218,9 +234,22 @@ const EN_COPY: CopySet = {
     'No browser wallet detected. Open in a wallet-enabled browser to simulate.',
   drawerWrongChainBanner: (actualChainId, expectedChainName, expectedChainId) =>
     `Wallet is on chain #${actualChainId}. Switch to ${expectedChainName} (${expectedChainId}) to simulate.`,
-  drawerSimPassedBanner: (hfAfterText, feeText) =>
-    `Simulation passed · HF after ${hfAfterText} · Network fee about ${feeText}`,
-  drawerSimFailedBanner: (reason) => `Simulation failed · ${reason}`,
+  drawerSimPassedBanner: 'Simulation passed',
+  drawerSimApprovalOnlyBanner: 'Approval simulated · Defense TX will be simulated after approval',
+  drawerFailurePlainSummary: (kind, symbol, protocol) => {
+    switch (kind) {
+      case 'no_debt':
+        return `This wallet has no ${symbol} debt on ${protocol}, so there is nothing to repay. The amounts above come from the calculator, not your wallet.`;
+      case 'insufficient_balance':
+        return `This wallet does not have enough ${symbol} for this amount. The amounts above come from the calculator, not your wallet.`;
+      case 'user_rejected':
+        return 'Signature was cancelled in your wallet. Nothing was sent.';
+      default:
+        return `The ${protocol} contract rejected this transaction during simulation. Check your wallet position or adjust the amount.`;
+    }
+  },
+  drawerTechDetailLabel: 'Technical detail',
+  drawerTxTimeoutBanner: 'Still pending on-chain. Check the explorer or re-simulate.',
   drawerStaleTimeoutBanner: 'Quote expired after 60s · Re-simulate before signing',
   drawerStaleInputBanner: 'Inputs changed · Re-simulate before signing',
   drawerPendingApproveBanner: 'Step 1/2: Waiting for exact-amount approval confirmation...',
@@ -360,8 +389,12 @@ const KO_COPY: CopySet = {
   drawerRowSuperGuardFee: 'SuperGuard 수수료',
   drawerRowNetworkFee: '네트워크 수수료',
   drawerBalanceLabel: (balanceText, symbol) => `잔고: ${balanceText} ${symbol}`,
+  drawerSnapshotPriceNote: '스냅샷 기준가 추정치',
   drawerExactApprovalText: (amountText, symbol) => `정확히 ${amountText} ${symbol}만 승인 (무제한 아님)`,
   drawerAlreadyApprovedNote: '승인 완료',
+  drawerApprovalNeededFirstNote: '먼저 필요',
+  drawerApproveNextRepayNote: (amountText, symbol) => `다음: 2/2 ${amountText} ${symbol} 상환`,
+  drawerApproveNextAddNote: (amountText, symbol) => `다음: 2/2 ${amountText} ${symbol} 담보 보충`,
   drawerBuilderCodeTag: 'ERC-8021 태그 포함',
   drawerBuilderCodeInfoBtn: '설명',
   drawerBuilderCodeDesc:
@@ -370,7 +403,7 @@ const KO_COPY: CopySet = {
   drawerNetworkFeeEstimating: '추정 중...',
   drawerNetworkFeeAbout: (feeText) => `약 ${feeText}`,
   drawerTrustLine: (protocol) =>
-    `비수탁 · 공식 ${protocol} 컨트랙트 직접 호출 · SuperGuard 수수료 없음`,
+    `비수탁 · 공식 ${protocol} 컨트랙트 직접 호출`,
   drawerCtaConnect: '지갑 연결 후 시뮬레이션',
   drawerCtaSwitchChain: (chainName) => `${chainName}로 전환`,
   drawerCtaSimulating: '시뮬레이션 중...',
@@ -386,15 +419,29 @@ const KO_COPY: CopySet = {
     '브라우저 지갑이 감지되지 않았습니다. 지갑 확장 프로그램이 있는 브라우저에서 시뮬레이션할 수 있습니다.',
   drawerWrongChainBanner: (actualChainId, expectedChainName, expectedChainId) =>
     `지갑이 체인 #${actualChainId}에 연결되어 있습니다. ${expectedChainName}(${expectedChainId})로 전환해 주세요.`,
-  drawerSimPassedBanner: (hfAfterText, feeText) =>
-    `시뮬레이션 통과 · 예상 HF ${hfAfterText} · 네트워크 수수료 약 ${feeText}`,
-  drawerSimFailedBanner: (reason) => `시뮬레이션 실패 · ${reason}`,
+  drawerSimPassedBanner: '시뮬레이션 통과',
+  drawerSimApprovalOnlyBanner: '승인 시뮬레이션 통과 · 승인 후 방어 TX를 이어서 검증합니다',
+  drawerFailurePlainSummary: (kind, symbol, protocol) => {
+    switch (kind) {
+      case 'no_debt':
+        return `이 지갑에는 ${protocol}에 갚을 ${symbol} 대출이 없습니다. 위 금액은 지갑이 아니라 계산기 입력값 기준입니다.`;
+      case 'insufficient_balance':
+        return `이 지갑에 필요한 ${symbol} 잔고가 부족합니다. 위 금액은 지갑이 아니라 계산기 입력값 기준입니다.`;
+      case 'user_rejected':
+        return '지갑에서 서명이 취소되었습니다. 아무것도 전송되지 않았습니다.';
+      default:
+        return `${protocol} 컨트랙트 시뮬레이션에서 트랜잭션이 거절되었습니다. 지갑 포지션이나 금액을 확인해 주세요.`;
+    }
+  },
+  drawerTechDetailLabel: '기술 상세',
+  drawerTxTimeoutBanner:
+    '온체인 확인이 지연되고 있습니다. 익스플로러에서 확인하거나 다시 시뮬레이션해 주세요.',
   drawerStaleTimeoutBanner: '60초 경과로 만료됨 · 서명 전 다시 시뮬레이션하세요',
   drawerStaleInputBanner: '입력값이 변경됨 · 서명 전 다시 시뮬레이션하세요',
   drawerPendingApproveBanner: '1/2 단계: 정확한 금액 승인 확인 대기 중...',
   drawerPendingDefenseBanner: '트랜잭션 확인 대기 중...',
   drawerConfirmedBanner: (explorerName) => `트랜잭션 완료 · ${explorerName}에서 보기`,
-  drawerChangeAmountLink: '금액 변경',
+  drawerChangeAmountLink: '금액 바꾸기',
   drawerRetrySimLink: '다시 시뮬레이션',
   drawerViewTxLink: (explorerName) => `${explorerName}에서 보기`,
   howCalculated: '계산 방법',

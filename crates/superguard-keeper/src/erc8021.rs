@@ -1,6 +1,6 @@
-use alloy::primitives::{Address, Bytes, U256};
+use alloy::primitives::{keccak256, Address, Bytes, FixedBytes, U256};
 use alloy::sol;
-use alloy::sol_types::SolCall;
+use alloy::sol_types::{SolCall, SolValue};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -86,6 +86,14 @@ pub struct MorphoMarketParams {
     pub oracle: Address,
     pub irm: Address,
     pub lltv: U256,
+}
+
+impl MorphoMarketParams {
+    /// Computes the canonical Morpho Blue market ID (`keccak256(abi.encode(MarketParams))`).
+    pub fn market_id(&self) -> FixedBytes<32> {
+        let encoded = IMorphoBlue::MarketParams::from(self).abi_encode();
+        keccak256(encoded)
+    }
 }
 
 impl From<&MorphoMarketParams> for IMorphoBlue::MarketParams {

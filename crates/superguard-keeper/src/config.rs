@@ -1,4 +1,4 @@
-use alloy::primitives::{address, Address};
+use alloy::primitives::{address, fixed_bytes, Address, FixedBytes};
 use serde::{Deserialize, Serialize};
 
 /// Supported SuperGuard Stage 1 chains.
@@ -26,15 +26,34 @@ impl ChainId {
 pub const INK_DEFAULT_RPC_URL: &str = "https://rpc-gel.inkonchain.com";
 pub const BASE_DEFAULT_RPC_URL: &str = "https://mainnet.base.org";
 
-/// Ink (57073) Tydro (Aave V3 fork) canonical mainnet contract addresses.
-pub const INK_TYDRO_POOL: Address = address!("BfF9343Df8680Fa4B7a04a3F0265965a5fEb60c4");
+/// Ink (57073) Tydro (Aave V3 fork) canonical Main Pool mainnet contract addresses.
+pub const INK_TYDRO_POOL: Address = address!("2816cf15F6d2A220E789aA011D5EE4eB6c47FEbA");
 pub const INK_TYDRO_POOL_ADDRESSES_PROVIDER: Address =
-    address!("971E5b3cD02E6cCB5C0F4dA3D165aC1d979499b8");
+    address!("4172E6aAEC070ACB31aaCE343A58c93E4C70f44D");
 pub const INK_TYDRO_PROTOCOL_DATA_PROVIDER: Address =
-    address!("91F1430839de4a8b53b9B1fd2A869F7aDAFdA803");
+    address!("96086C25d13943C80Ff9a19791a40Df6aFC08328");
 
-/// Base (8453) Morpho Blue singleton canonical mainnet contract address.
+/// Ink (57073) Tydro Main Pool verified reserve token addresses.
+pub const INK_KBTC: Address = address!("73E0C0d45E048D25Fc26Fa3159b0aA04BfA4Db98");
+pub const INK_USDC: Address = address!("2D270e6886d130D724215A266106e6832161EAEd");
+pub const INK_WETH: Address = address!("4200000000000000000000000000000000000006");
+pub const INK_WEETH: Address = address!("A3D68b74bF0528fdD07263c60d6488749044914b");
+
+/// Base (8453) Morpho Blue singleton and canonical market contract addresses.
 pub const BASE_MORPHO_BLUE: Address = address!("BBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb");
+pub const BASE_MORPHO_ADAPTIVE_IRM: Address =
+    address!("46415998764C29aB2a25CbeA6254146D50D22687");
+pub const BASE_USDC: Address = address!("833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+pub const BASE_CBBTC: Address = address!("cbB7C0000aB88B473b1f5aFd9ef808440eed33Bf");
+pub const BASE_WETH: Address = address!("4200000000000000000000000000000000000006");
+pub const BASE_MORPHO_ORACLE_CBBTC_USDC: Address =
+    address!("663BECd10daE6C4A3Dcd89F1d76c1174199639B9");
+pub const BASE_MORPHO_ORACLE_WETH_USDC: Address =
+    address!("FEa2D58cEfCb9fcb597723c6bAE66fFE4193aFE4");
+pub const BASE_MORPHO_ORACLE_CBBTC_WETH: Address =
+    address!("10b95702a0ce895972C91e432C4f7E19811D320E");
+pub const BASE_MORPHO_MARKET_ID_CBBTC_WETH: FixedBytes<32> =
+    fixed_bytes!("5dffffc7d75dc5abfa8dbe6fad9cbdadf6680cbe1428bafe661497520c84a94c");
 
 /// Lending protocol adapter type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
