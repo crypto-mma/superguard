@@ -261,7 +261,7 @@ export function App() {
         )}
 
         <div className="mb-5 sm:mb-6">
-          <p className="text-[15px] leading-snug text-[#6B7684]">{copy.subtitle}</p>
+          <p className="break-keep text-[15px] leading-snug text-[#6B7684]">{copy.subtitle}</p>
         </div>
 
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">

@@ -74,7 +74,7 @@ export function ActionBar({
       </div>
 
       {/* Single Muted Disclaimer Line (no duplicate footer) */}
-      <p className="pt-1 text-center text-[12px] font-medium text-[#6B7684] sm:text-left">
+      <p className="break-keep pt-1 text-center text-[12px] font-medium text-[#6B7684] sm:text-left">
         {copy.disclaimerLine}
       </p>
     </section>

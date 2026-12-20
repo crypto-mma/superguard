@@ -8,7 +8,7 @@ import {
   getAlertThresholdsForMarket,
   getDefaultAlertThreshold,
   isAlreadyBelowThreshold,
-  isValidEvmAddress,
+  isValidPublicAddress,
   normalizeBotHandle,
 } from '../lib/telegramAlert';
 import type { Lang } from '../lib/urlState';
@@ -23,6 +23,24 @@ interface TelegramAlertCardProps {
   copy: CopySet;
   /** Optional override for deterministic testing; defaults to VITE_SUPERGUARD_TG_BOT. */
   botHandleOverride?: string;
+}
+
+function copyTextViaTextareaFallback(text: string): boolean {
+  try {
+    const temp = document.createElement('textarea');
+    temp.value = text;
+    temp.setAttribute('readonly', '');
+    temp.style.position = 'fixed';
+    temp.style.left = '-9999px';
+    temp.style.opacity = '0';
+    document.body.appendChild(temp);
+    temp.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(temp);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export function TelegramAlertCard({
@@ -74,9 +92,9 @@ export function TelegramAlertCard({
 
   const trimmedAddress = address.trim();
   const hasAddress = trimmedAddress.length > 0;
-  const addressValid = isValidEvmAddress(trimmedAddress);
+  const addressValid = isValidPublicAddress(trimmedAddress);
   const showAddressError = (hasAddress && !addressValid) || (attemptedCopyInvalid && !addressValid);
-  const alreadyBelow = isAlreadyBelowThreshold(analysis.hf, selectedThreshold);
+  const selectedAlreadyBelow = isAlreadyBelowThreshold(analysis.hf, selectedThreshold);
 
   const preview = useMemo(
     () =>
@@ -122,19 +140,19 @@ export function TelegramAlertCard({
     }
 
     setAttemptedCopyInvalid(false);
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
+    let succeeded = false;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
         await navigator.clipboard.writeText(watchCommandFull);
-      } else {
-        const temp = document.createElement('textarea');
-        temp.value = watchCommandFull;
-        temp.style.position = 'fixed';
-        temp.style.opacity = '0';
-        document.body.appendChild(temp);
-        temp.select();
-        document.execCommand('copy');
-        document.body.removeChild(temp);
+        succeeded = true;
+      } catch {
+        succeeded = copyTextViaTextareaFallback(watchCommandFull);
       }
+    } else {
+      succeeded = copyTextViaTextareaFallback(watchCommandFull);
+    }
+
+    if (succeeded) {
       setCopied(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -143,8 +161,6 @@ export function TelegramAlertCard({
         setCopied(false);
         copyTimerRef.current = null;
       }, 1500);
-    } catch {
-      // Keep UI quiet (no toast).
     }
   }, [addressValid, watchCommandFull]);
 
@@ -177,7 +193,7 @@ export function TelegramAlertCard({
       <div className="space-y-1.5">
         <label
           htmlFor="tg-wallet-address"
-          className="block text-[12.5px] font-semibold text-[#6B7684]"
+          className="block break-keep text-[12.5px] font-semibold text-[#6B7684]"
         >
           {copy.tgAddressLabel}
         </label>
@@ -214,14 +230,16 @@ export function TelegramAlertCard({
         )}
       </div>
 
-      {/* Input 2: 3 Alert Threshold Chips */}
+      {/* Input 2: 3 Alert Threshold Chips (Segmented Pill Track matching Target HF / 16:9) */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[12.5px] font-semibold text-[#6B7684]">{copy.tgThresholdLabel}</span>
-          {alreadyBelow && (
+          <span className="break-keep text-[12.5px] font-semibold text-[#6B7684]">
+            {copy.tgThresholdLabel}
+          </span>
+          {selectedAlreadyBelow && (
             <span
               id="tg-already-below"
-              className="text-[12px] font-medium text-[#6B7684]"
+              className="break-keep text-[12px] font-medium text-[#6B7684]"
             >
               {copy.tgAlreadyBelowLabel}
             </span>
@@ -230,10 +248,11 @@ export function TelegramAlertCard({
         <div
           role="group"
           aria-label={copy.tgThresholdLabel}
-          className="grid grid-cols-3 gap-2"
+          className="grid grid-cols-3 gap-1 rounded-xl border border-[#E5E8EB] bg-[#F2F4F6] p-1"
         >
           {chips.map((chip) => {
             const active = chip === selectedThreshold;
+            const chipBelow = isAlreadyBelowThreshold(analysis.hf, chip);
             const chipText = chip.toFixed(2);
             return (
               <button
@@ -242,13 +261,20 @@ export function TelegramAlertCard({
                 id={`tg-chip-${chipText.replace('.', '-')}`}
                 aria-pressed={active}
                 onClick={() => setSelectedThreshold(chip)}
-                className={`h-10 rounded-xl border px-2 text-[13px] font-semibold tabular-nums transition-all ${
+                className={`flex min-h-[44px] flex-col items-center justify-center rounded-lg px-2 py-1.5 text-center transition-all ${
                   active
-                    ? 'border-[#191F28] bg-[#191F28] text-white'
-                    : 'border-[#E5E8EB] bg-[#F8F9FB] text-[#191F28] hover:border-[#D0D5DD] hover:bg-[#F2F4F6]'
+                    ? 'bg-white text-[#191F28] shadow-xs'
+                    : 'text-[#6B7684] hover:text-[#191F28]'
                 }`}
               >
-                HF {chipText}
+                <span className="text-[13px] font-semibold leading-tight tabular-nums">
+                  HF {chipText}
+                </span>
+                {chipBelow && (
+                  <span className="mt-0.5 break-keep text-[10.5px] font-medium leading-none text-[#8B95A1]">
+                    {copy.tgAlreadyBelowLabel}
+                  </span>
+                )}
               </button>
             );
           })}

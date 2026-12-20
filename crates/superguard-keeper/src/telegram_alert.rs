@@ -252,6 +252,12 @@ pub enum AlertDecision {
         current_hf: f64,
         next_poll_sec: u64,
     },
+    SilentStepDown {
+        from_tier: AlertTier,
+        to_tier: AlertTier,
+        current_hf: f64,
+        next_poll_sec: u64,
+    },
     NoAlertSafe {
         next_poll_sec: u64,
     },
@@ -324,6 +330,7 @@ pub struct PositionAlertState {
     pub pending_tier: Option<AlertTier>,
     pub pending_streak: u32,
     pub recovery_streak: u32,
+    pub step_down_streak: u32,
     pub last_alert_ts: Option<u64>,
     pub last_alert_hf: Option<f64>,
     pub daily_watch_urgent_ts: VecDeque<u64>,
@@ -341,6 +348,7 @@ impl PositionAlertState {
             pending_tier: None,
             pending_streak: 0,
             recovery_streak: 0,
+            step_down_streak: 0,
             last_alert_ts: None,
             last_alert_hf: None,
             daily_watch_urgent_ts: VecDeque::new(),
@@ -448,6 +456,7 @@ impl PositionAlertState {
         // Case A: Currently Safe (no active alert).
         if self.active_tier == AlertTier::Safe {
             self.recovery_streak = 0;
+            self.step_down_streak = 0;
             if raw_tier == AlertTier::Safe {
                 self.pending_tier = None;
                 self.pending_streak = 0;
@@ -468,6 +477,7 @@ impl PositionAlertState {
         // Escalation bypasses cooldown, still respects debounce and daily cap (Critical exempt).
         if raw_tier > self.active_tier {
             self.recovery_streak = 0;
+            self.step_down_streak = 0;
             let from = self.active_tier;
             return self.try_enter_or_escalate(
                 raw_tier,
@@ -484,21 +494,21 @@ impl PositionAlertState {
         self.pending_tier = None;
         self.pending_streak = 0;
 
-        // Case C: Recovery check (HF at or above the active tier's recovery threshold).
-        let recover_level = thresholds.recover_threshold(self.active_tier);
-        if sample.hf >= recover_level {
+        // Case C1: Full recovery to Safe ONLY when HF >= watch_recover (1.32 Std / 1.15 E-Mode)
+        // is sustained for 2 consecutive polls. Emits SendRecovery once only if Urgent or Critical
+        // was alerted since last Safe; Watch-only resets silently with 0 alert.
+        if sample.hf >= thresholds.watch_recover {
+            self.step_down_streak = 0;
             self.recovery_streak = self.recovery_streak.saturating_add(1);
             if self.recovery_streak >= config.recovery_debounce_polls {
-                let from_tier = self.active_tier;
-                let should_emit_recovery = matches!(
-                    self.highest_alerted_tier.unwrap_or(from_tier),
-                    AlertTier::Urgent | AlertTier::Critical
-                );
+                let peak_tier = self.highest_alerted_tier.unwrap_or(self.active_tier);
+                let should_emit_recovery =
+                    matches!(peak_tier, AlertTier::Urgent | AlertTier::Critical);
                 self.reset_active_state();
                 if should_emit_recovery {
                     return AlertDecision::SendRecovery {
-                        from_tier,
-                        reset_level: recover_level,
+                        from_tier: peak_tier,
+                        reset_level: thresholds.watch_recover,
                         current_hf: sample.hf,
                         next_poll_sec,
                     };
@@ -516,8 +526,47 @@ impl PositionAlertState {
             };
         }
 
-        // Below recovery level: reset recovery streak.
+        // Below watch_recover: clear full-recovery streak.
         self.recovery_streak = 0;
+
+        // Case C2: Intermediate recovery step-down (Critical -> Urgent/Watch, Urgent -> Watch)
+        // while still below watch_recover. Silently steps down after 2 consecutive polls with
+        // NO Safe reset, NO SendRecovery, and preserving highest_alerted_tier + cooldown state.
+        let active_recover = thresholds.recover_threshold(self.active_tier);
+        if matches!(self.active_tier, AlertTier::Critical | AlertTier::Urgent)
+            && sample.hf >= active_recover
+        {
+            self.step_down_streak = self.step_down_streak.saturating_add(1);
+            if self.step_down_streak >= config.recovery_debounce_polls {
+                let from_tier = self.active_tier;
+                let to_tier = match from_tier {
+                    AlertTier::Critical => {
+                        if sample.hf >= thresholds.urgent_recover {
+                            AlertTier::Watch
+                        } else {
+                            AlertTier::Urgent
+                        }
+                    }
+                    AlertTier::Urgent => AlertTier::Watch,
+                    _ => self.active_tier,
+                };
+                self.active_tier = to_tier;
+                self.step_down_streak = 0;
+                return AlertDecision::SilentStepDown {
+                    from_tier,
+                    to_tier,
+                    current_hf: sample.hf,
+                    next_poll_sec,
+                };
+            }
+            return AlertDecision::HoldHysteresisBand {
+                active_tier: self.active_tier,
+                next_poll_sec,
+            };
+        }
+
+        // Below intermediate recovery level: clear step-down streak.
+        self.step_down_streak = 0;
 
         // Case D: Still within active tier entry condition -> check rapid drop or same-tier cooldown.
         let active_enter = thresholds.enter_threshold(self.active_tier);
@@ -649,6 +698,7 @@ impl PositionAlertState {
         self.pending_tier = None;
         self.pending_streak = 0;
         self.recovery_streak = 0;
+        self.step_down_streak = 0;
         self.last_alert_ts = Some(now_ts);
         self.last_alert_hf = Some(current_hf);
 
@@ -677,6 +727,7 @@ impl PositionAlertState {
         self.pending_tier = None;
         self.pending_streak = 0;
         self.recovery_streak = 0;
+        self.step_down_streak = 0;
         self.last_alert_ts = None;
         self.last_alert_hf = None;
     }

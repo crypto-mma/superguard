@@ -10,12 +10,26 @@ import { formatHf, formatUsd, type PositionAnalysis } from './math';
 import { DEFAULT_STATE, parseStateFromSearch, type AppState, type Lang } from './urlState';
 
 export const UNICODE_ELLIPSIS = '\u2026';
-export const UNICODE_MINUS = '\u2212';
+export const RIGHT_ARROW = '\u2192';
 export const MIDDLE_DOT = '\u00B7';
 export const SAMPLE_TRUNCATED_ADDRESS = `0xAb12${UNICODE_ELLIPSIS}9F3c`;
+export const ZERO_EVM_ADDRESS = '0x0000000000000000000000000000000000000000';
 
 export const STANDARD_ALERT_THRESHOLDS = [1.25, 1.15, 1.07] as const;
 export const EMODE_HIGH_LLTV_ALERT_THRESHOLDS = [1.1, 1.05, 1.02] as const;
+
+const SENSITIVE_DEEP_LINK_KEYS = new Set([
+  'privatekey',
+  'privkey',
+  'mnemonic',
+  'seed',
+  'sign',
+  'calldata',
+  'tx',
+  'token',
+]);
+
+const STRICT_UTC_HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function isHighLltvOrEModeMarket(market: MarketConfig): boolean {
   return market.isEMode || market.lt >= 0.9;
@@ -48,9 +62,19 @@ export function isAlreadyBelowThreshold(currentHf: number, threshold: number): b
   return Number.isFinite(currentHf) && currentHf < threshold;
 }
 
+/**
+ * Validate a non-zero 42-char EVM public address.
+ * Rejects the zero address 0x0000000000000000000000000000000000000000.
+ */
 export function isValidEvmAddress(raw: string): boolean {
-  return /^0x[0-9a-fA-F]{40}$/.test(raw.trim());
+  const trimmed = raw.trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(trimmed)) {
+    return false;
+  }
+  return trimmed.toLowerCase() !== ZERO_EVM_ADDRESS;
 }
+
+export const isValidPublicAddress = isValidEvmAddress;
 
 export function truncateEvmAddress(raw: string): string {
   const trimmed = raw.trim();
@@ -102,9 +126,9 @@ export interface TelegramAlertPreview {
  * Dynamically build the exact 3-line Telegram notification preview from
  * current market, collateral, debt, target HF, threshold chip, and address.
  *
- * When the current position is above the selected threshold, simulates the
- * position at just below the selected threshold so the preview stays
- * mathematically self-consistent.
+ * Leads both EN and KO line 1 with bold HF, uses positive drop-buffer headroom
+ * ("10.7% drop buffer to liquidation" / "청산까지 하락 여유 10.7%"), and keeps
+ * line 3 compact on a single line.
  */
 export function buildTelegramAlertPreview(params: {
   market: MarketConfig;
@@ -137,46 +161,43 @@ export function buildTelegramAlertPreview(params: {
   const hfBold = `HF ${previewHf.toFixed(2)}`;
   const thresholdText = threshold.toFixed(2);
   const dropPct = previewHf > 1 ? Math.max(0, (1 - 1 / previewHf) * 100) : 0;
-  const dropText = `${UNICODE_MINUS}${dropPct.toFixed(1)}%`;
+  const dropText = `${dropPct.toFixed(1)}%`;
 
   let line3: string | null = null;
   if (debtUsd > 0 && analysis.targetHf > previewHf) {
     const repayUsd = Math.max(0, debtUsd - (previewCollateral * market.lt) / analysis.targetHf);
     const addUsd = Math.max(0, (analysis.targetHf * debtUsd) / market.lt - previewCollateral);
     if (repayUsd > 0 && addUsd > 0) {
-      const lessCapPct = Math.max(0, (1 - repayUsd / addUsd) * 100);
+      const lessCapRounded = Math.round(Math.max(0, (1 - repayUsd / addUsd) * 100));
       const targetText = analysis.targetHf.toFixed(2);
       const repayFmt = formatUsd(repayUsd);
-      const addFmt = formatUsd(addUsd);
       line3 =
         lang === 'ko'
-          ? `HF ${targetText} 복구: ${market.debtAsset} ${repayFmt} 상환 vs ${market.collateralAsset} ${addFmt} 보충 (필요 자본 ${lessCapPct.toFixed(1)}% 적음)`
-          : `To reach HF ${targetText}: Repay ${repayFmt} ${market.debtAsset} vs Add ${addFmt} ${market.collateralAsset} (${lessCapPct.toFixed(1)}% less capital)`;
+          ? `${market.debtAsset} ${repayFmt} 상환 ${RIGHT_ARROW} HF ${targetText} (필요 자본 ${lessCapRounded}% 적음)`
+          : `Repay ${repayFmt} ${market.debtAsset} ${RIGHT_ARROW} HF ${targetText} (${lessCapRounded}% less capital)`;
     }
   }
 
   if (lang === 'ko') {
-    const line1BeforeBold = `${protocolDisplay} ${MIDDLE_DOT} ${market.pairLabel} 포지션 `;
-    const line1AfterBold = ` (경보 기준 ${thresholdText} 아래)`;
+    const line1AfterBold = ` ${MIDDLE_DOT} ${protocolDisplay} ${market.pairLabel} (기준 ${thresholdText} 아래)`;
     return {
       hfBold,
-      line1BeforeBold,
+      line1BeforeBold: '',
       line1AfterBold,
-      line1Plain: `${line1BeforeBold}${hfBold}${line1AfterBold}`,
+      line1Plain: `${hfBold}${line1AfterBold}`,
       line2: `${shortAddr} ${MIDDLE_DOT} 청산까지 하락 여유 ${dropText}`,
       line3,
       buttonLabel: 'SuperGuard에서 열기',
     };
   }
 
-  const line1BeforeBold = '';
-  const line1AfterBold = ` on ${protocolDisplay} ${MIDDLE_DOT} ${market.pairLabel} (below ${thresholdText})`;
+  const line1AfterBold = ` ${MIDDLE_DOT} ${protocolDisplay} ${market.pairLabel} (below ${thresholdText})`;
   return {
     hfBold,
-    line1BeforeBold,
+    line1BeforeBold: '',
     line1AfterBold,
     line1Plain: `${hfBold}${line1AfterBold}`,
-    line2: `${shortAddr} ${MIDDLE_DOT} Drop buffer ${dropText} to liquidation`,
+    line2: `${shortAddr} ${MIDDLE_DOT} ${dropText} drop buffer to liquidation`,
     line3,
     buttonLabel: 'Open in SuperGuard',
   };
@@ -207,6 +228,7 @@ function parseStrictPositiveUsd(raw: string | null): number | null {
 
 /**
  * Parse `?source=tg-alert` query parameters into a validated deep-link banner state.
+ * Rejects sensitive/signing keys, invalid `alertAt` timestamps, and HTML/script characters.
  */
 export function parseTelegramDeepLink(search: string): TelegramDeepLinkState {
   const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
@@ -214,9 +236,22 @@ export function parseTelegramDeepLink(search: string): TelegramDeepLinkState {
     return { status: 'none' };
   }
 
+  for (const [key, value] of params.entries()) {
+    if (SENSITIVE_DEEP_LINK_KEYS.has(key.toLowerCase())) {
+      return { status: 'invalid' };
+    }
+    if (/[<>]/.test(key) || /[<>]/.test(value)) {
+      return { status: 'invalid' };
+    }
+  }
+
   const chainParam = params.get('chain');
   const marketParam = params.get('market');
-  if ((chainParam !== 'ink' && chainParam !== 'base') || !marketParam || !isMarketId(marketParam)) {
+  if (
+    (chainParam !== 'ink' && chainParam !== 'base') ||
+    !marketParam ||
+    !isMarketId(marketParam)
+  ) {
     return { status: 'invalid' };
   }
 
@@ -248,14 +283,21 @@ export function parseTelegramDeepLink(search: string): TelegramDeepLinkState {
   let alertHf = computedHf;
   if (rawAlertHf !== null && rawAlertHf.trim() !== '') {
     const parsedAlertHf = Number(rawAlertHf);
-    if (Number.isFinite(parsedAlertHf) && parsedAlertHf > 0 && parsedAlertHf < 1000) {
-      alertHf = parsedAlertHf;
+    if (!Number.isFinite(parsedAlertHf) || parsedAlertHf <= 0 || parsedAlertHf >= 1000) {
+      return { status: 'invalid' };
     }
+    alertHf = parsedAlertHf;
   }
 
   const rawAlertAt = params.get('alertAt');
-  const alertAtUtc =
-    rawAlertAt && /^\d{2}:\d{2}$/.test(rawAlertAt.trim()) ? rawAlertAt.trim() : null;
+  let alertAtUtc: string | null = null;
+  if (rawAlertAt !== null && rawAlertAt.trim() !== '') {
+    const trimmedAt = rawAlertAt.trim();
+    if (!STRICT_UTC_HHMM_REGEX.test(trimmedAt)) {
+      return { status: 'invalid' };
+    }
+    alertAtUtc = trimmedAt;
+  }
 
   return {
     status: 'valid',

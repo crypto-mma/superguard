@@ -5,9 +5,10 @@ use superguard_keeper::telegram_alert::{
 };
 use superguard_keeper::telegram_format::{
     build_deep_link_url, format_alert_message, format_recovery_message, format_usd_commas,
-    format_watch_confirmation, hash_wallet_id, parse_bot_command, truncate_address, AlertLang,
-    AlertMessageParams, BotCommand, DeepLinkParams, DefenseComparisonLine, PrivacyKpiTracker,
-    TelegramFormatError, MIDDLE_DOT, UNICODE_ELLIPSIS, UNICODE_MINUS,
+    format_watch_confirmation, hash_wallet_id, is_valid_evm_address, is_valid_utc_hhmm,
+    parse_bot_command, parse_telegram_command, truncate_address, AlertLang, AlertMessageParams,
+    BotCommand, DeepLinkParams, DefenseComparisonLine, PrivacyKpiTracker, TelegramFormatError,
+    MIDDLE_DOT, RIGHT_ARROW, UNICODE_ELLIPSIS, ZERO_EVM_ADDRESS,
 };
 use superguard_keeper::ChainId;
 
@@ -58,13 +59,34 @@ fn assert_text_hygiene(text: &str) {
 #[test]
 fn test_adaptive_polling_intervals_standard_and_emode() {
     // Standard: >= 1.50 -> 300s, [1.15, 1.50) -> 60s, < 1.15 -> 15s
-    assert_eq!(recommended_poll_interval_sec(1.50, AlertProfile::Standard), 300);
-    assert_eq!(recommended_poll_interval_sec(2.10, AlertProfile::Standard), 300);
-    assert_eq!(recommended_poll_interval_sec(1.49, AlertProfile::Standard), 60);
-    assert_eq!(recommended_poll_interval_sec(1.25, AlertProfile::Standard), 60);
-    assert_eq!(recommended_poll_interval_sec(1.15, AlertProfile::Standard), 60);
-    assert_eq!(recommended_poll_interval_sec(1.14, AlertProfile::Standard), 15);
-    assert_eq!(recommended_poll_interval_sec(1.04, AlertProfile::Standard), 15);
+    assert_eq!(
+        recommended_poll_interval_sec(1.50, AlertProfile::Standard),
+        300
+    );
+    assert_eq!(
+        recommended_poll_interval_sec(2.10, AlertProfile::Standard),
+        300
+    );
+    assert_eq!(
+        recommended_poll_interval_sec(1.49, AlertProfile::Standard),
+        60
+    );
+    assert_eq!(
+        recommended_poll_interval_sec(1.25, AlertProfile::Standard),
+        60
+    );
+    assert_eq!(
+        recommended_poll_interval_sec(1.15, AlertProfile::Standard),
+        60
+    );
+    assert_eq!(
+        recommended_poll_interval_sec(1.14, AlertProfile::Standard),
+        15
+    );
+    assert_eq!(
+        recommended_poll_interval_sec(1.04, AlertProfile::Standard),
+        15
+    );
 
     // E-Mode / High-LLTV: >= 1.20 -> 300s, [1.05, 1.20) -> 60s, < 1.05 -> 15s
     assert_eq!(
@@ -315,15 +337,15 @@ fn test_recovery_alert_only_for_urgent_or_critical_and_silent_for_watch() {
     assert!(!silent.is_alert_sent());
     assert_eq!(watch_state.active_tier, AlertTier::Safe);
 
-    // Case 2: Urgent -> recovery >= 1.22 for 2 consecutive polls emits 1 SendRecovery and resets to Safe
+    // Case 2: Urgent -> recovery >= watch_recover (1.32) for 2 consecutive polls emits 1 SendRecovery
     let mut urgent_state = PositionAlertState::new(AlertProfile::Standard);
     let _ = urgent_state.evaluate_poll(&sample(1.12, 20, 2_000), &cfg);
     let _ = urgent_state.evaluate_poll(&sample(1.12, 21, 2_015), &cfg);
     assert_eq!(urgent_state.active_tier, AlertTier::Urgent);
 
-    // 1 poll at 1.25 then dip to 1.20 resets recovery streak
+    // 1 poll at 1.33 then dip to 1.20 resets recovery streak
     assert!(matches!(
-        urgent_state.evaluate_poll(&sample(1.25, 22, 2_030), &cfg),
+        urgent_state.evaluate_poll(&sample(1.33, 22, 2_030), &cfg),
         AlertDecision::PendingRecovery { streak: 1, .. }
     ));
     assert!(matches!(
@@ -335,7 +357,7 @@ fn test_recovery_alert_only_for_urgent_or_critical_and_silent_for_watch() {
     ));
     assert_eq!(urgent_state.recovery_streak, 0);
 
-    // 2 consecutive polls at 1.32 -> emits SendRecovery with reset_level 1.22
+    // 2 consecutive polls at 1.32 -> emits SendRecovery with reset_level 1.32 and resets to Safe
     assert!(matches!(
         urgent_state.evaluate_poll(&sample(1.32, 24, 2_060), &cfg),
         AlertDecision::PendingRecovery { streak: 1, .. }
@@ -347,28 +369,135 @@ fn test_recovery_alert_only_for_urgent_or_critical_and_silent_for_watch() {
             from_tier: AlertTier::Urgent,
             reset_level,
             ..
-        } if (reset_level - 1.22).abs() < 1e-9
+        } if (reset_level - 1.32).abs() < 1e-9
     ));
     assert_eq!(urgent_state.active_tier, AlertTier::Safe);
 
-    // Case 3: E-Mode Critical -> recovery >= 1.05 for 2 polls emits SendRecovery
+    // Case 3: E-Mode Critical -> recovery >= watch_recover (1.15) for 2 polls emits SendRecovery
     let mut crit_emode = PositionAlertState::new(AlertProfile::EModeHighLltv);
     let _ = crit_emode.evaluate_poll(&sample(1.01, 30, 3_000), &cfg);
     assert_eq!(crit_emode.active_tier, AlertTier::Critical);
     assert!(matches!(
-        crit_emode.evaluate_poll(&sample(1.06, 31, 3_015), &cfg),
+        crit_emode.evaluate_poll(&sample(1.15, 31, 3_015), &cfg),
         AlertDecision::PendingRecovery { streak: 1, .. }
     ));
-    let crit_rec = crit_emode.evaluate_poll(&sample(1.06, 32, 3_030), &cfg);
+    let crit_rec = crit_emode.evaluate_poll(&sample(1.16, 32, 3_030), &cfg);
     assert!(matches!(
         crit_rec,
         AlertDecision::SendRecovery {
             from_tier: AlertTier::Critical,
             reset_level,
             ..
-        } if (reset_level - 1.05).abs() < 1e-9
+        } if (reset_level - 1.15).abs() < 1e-9
     ));
     assert_eq!(crit_emode.active_tier, AlertTier::Safe);
+}
+
+#[test]
+fn test_jury_p1_1_standard_critical_to_1_14_no_oscillation_or_false_recovery() {
+    let cfg = TelegramAlertConfig::default();
+    let mut state = PositionAlertState::new(AlertProfile::Standard);
+
+    let crit = state.evaluate_poll(&sample(1.05, 100, 1_000), &cfg);
+    assert!(matches!(
+        crit,
+        AlertDecision::SendAlert {
+            tier: AlertTier::Critical,
+            ..
+        }
+    ));
+
+    // Hold HF 1.14 (above critical_recover 1.13, still < urgent_enter 1.15 and < watch_recover 1.32)
+    // for 4 consecutive polls -> 0 SendRecovery and 0 Urgent re-alerts!
+    for idx in 1..=4_u64 {
+        let dec = state.evaluate_poll(&sample(1.14, 100 + idx, 1_000 + idx * 15), &cfg);
+        assert!(
+            !dec.is_alert_sent(),
+            "unexpected alert on poll {idx} at HF 1.14: {dec:?}"
+        );
+        assert!(
+            !matches!(dec, AlertDecision::SendRecovery { .. }),
+            "false SendRecovery on poll {idx} at HF 1.14"
+        );
+    }
+
+    // Active tier stepped down silently to Urgent while preserving highest_alerted_tier = Critical
+    assert_eq!(state.active_tier, AlertTier::Urgent);
+    assert_eq!(state.highest_alerted_tier, Some(AlertTier::Critical));
+}
+
+#[test]
+fn test_jury_p1_1_standard_urgent_to_1_23_no_oscillation_or_false_recovery() {
+    let cfg = TelegramAlertConfig::default();
+    let mut state = PositionAlertState::new(AlertProfile::Standard);
+
+    let _ = state.evaluate_poll(&sample(1.12, 200, 2_000), &cfg);
+    let urg = state.evaluate_poll(&sample(1.12, 201, 2_015), &cfg);
+    assert!(matches!(
+        urg,
+        AlertDecision::SendAlert {
+            tier: AlertTier::Urgent,
+            ..
+        }
+    ));
+
+    // Hold HF 1.23 (above urgent_recover 1.22, still < watch_enter 1.25 and < watch_recover 1.32)
+    // for 4 consecutive polls -> 0 SendRecovery and 0 Watch re-alerts!
+    for idx in 1..=4_u64 {
+        let dec = state.evaluate_poll(&sample(1.23, 201 + idx, 2_015 + idx * 60), &cfg);
+        assert!(
+            !dec.is_alert_sent(),
+            "unexpected alert on poll {idx} at HF 1.23: {dec:?}"
+        );
+        assert!(
+            !matches!(dec, AlertDecision::SendRecovery { .. }),
+            "false SendRecovery on poll {idx} at HF 1.23"
+        );
+    }
+
+    assert_eq!(state.active_tier, AlertTier::Watch);
+    assert_eq!(state.highest_alerted_tier, Some(AlertTier::Urgent));
+}
+
+#[test]
+fn test_jury_p1_1_emode_critical_to_1_06_no_oscillation_then_recovers_above_1_15() {
+    let cfg = TelegramAlertConfig::default();
+    let mut state = PositionAlertState::new(AlertProfile::EModeHighLltv);
+
+    let crit = state.evaluate_poll(&sample(1.01, 300, 3_000), &cfg);
+    assert!(matches!(
+        crit,
+        AlertDecision::SendAlert {
+            tier: AlertTier::Critical,
+            ..
+        }
+    ));
+
+    // Hold HF 1.06 (above critical_recover 1.05, < watch_recover 1.15) for 4 consecutive polls
+    for idx in 1..=4_u64 {
+        let dec = state.evaluate_poll(&sample(1.06, 300 + idx, 3_000 + idx * 15), &cfg);
+        assert!(
+            !dec.is_alert_sent(),
+            "unexpected alert on poll {idx} at E-Mode HF 1.06: {dec:?}"
+        );
+    }
+    assert_eq!(state.active_tier, AlertTier::Urgent);
+    assert_eq!(state.highest_alerted_tier, Some(AlertTier::Critical));
+
+    // Now hold HF >= 1.15 for 2 consecutive polls -> emits exactly 1 SendRecovery and resets to Safe
+    let p1 = state.evaluate_poll(&sample(1.15, 305, 3_120), &cfg);
+    assert!(matches!(p1, AlertDecision::PendingRecovery { streak: 1, .. }));
+    let p2 = state.evaluate_poll(&sample(1.16, 306, 3_180), &cfg);
+    assert!(matches!(
+        p2,
+        AlertDecision::SendRecovery {
+            from_tier: AlertTier::Critical,
+            reset_level,
+            ..
+        } if (reset_level - 1.15).abs() < 1e-9
+    ));
+    assert_eq!(state.active_tier, AlertTier::Safe);
+    assert_eq!(state.highest_alerted_tier, None);
 }
 
 #[test]
@@ -622,12 +751,12 @@ fn test_fail_closed_guard4_three_rpc_failures_zero_alerts_and_preserves_state() 
 }
 
 #[test]
-fn test_formatter_en_ko_exact_structure_single_button_and_hygiene() {
+fn test_formatter_en_ko_compact_positive_buffer_single_button_and_hygiene() {
     assert_eq!(
         truncate_address(SAMPLE_ADDR).unwrap(),
         format!("0xAb12{UNICODE_ELLIPSIS}9F3c")
     );
-    assert_eq!(format_usd_commas(1_796.0), "$1,796");
+    assert_eq!(format_usd_commas(1_639.0), "$1,639");
     assert_eq!(format_usd_commas(2_996.2), "$2,996");
 
     let params = AlertMessageParams {
@@ -643,9 +772,9 @@ fn test_formatter_en_ko_exact_structure_single_button_and_hygiene() {
         alert_at_utc: "14:05".to_string(),
         defense_override: Some(DefenseComparisonLine {
             target_hf: 1.45,
-            repay_usd: 1_796.0,
-            add_collateral_usd: 2_996.0,
-            less_capital_pct: 40.1,
+            repay_usd: 1_749.0,
+            add_collateral_usd: 2_949.0,
+            less_capital_pct: 40.7,
         }),
     };
 
@@ -653,15 +782,20 @@ fn test_formatter_en_ko_exact_structure_single_button_and_hygiene() {
     assert_eq!(en.parse_mode, "HTML");
     assert_eq!(en.reply_markup.inline_keyboard.len(), 1);
     assert_eq!(en.reply_markup.inline_keyboard[0].len(), 1);
-    assert_eq!(en.reply_markup.inline_keyboard[0][0].text, "Open in SuperGuard");
+    assert_eq!(
+        en.reply_markup.inline_keyboard[0][0].text,
+        "Open in SuperGuard"
+    );
+    assert!(!en.reply_markup.inline_keyboard[0][0].url.contains("&lang=ko"));
     assert_eq!(
         en.text,
         format!(
-            "<b>HF 1.12</b> on Base Morpho {MIDDLE_DOT} cbBTC/USDC (below 1.15)\n\
-             0xAb12{UNICODE_ELLIPSIS}9F3c {MIDDLE_DOT} Drop buffer {UNICODE_MINUS}10.7% to liquidation\n\
-             To reach HF 1.45: Repay $1,796 USDC vs Add $2,996 cbBTC (40.1% less capital)"
+            "<b>HF 1.12</b> {MIDDLE_DOT} Base Morpho cbBTC/USDC (below 1.15)\n\
+             0xAb12{UNICODE_ELLIPSIS}9F3c {MIDDLE_DOT} 10.7% drop buffer to liquidation\n\
+             Repay $1,749 USDC {RIGHT_ARROW} HF 1.45 (41% less capital)"
         )
     );
+    assert!(!en.text.contains('\u{2212}'));
     assert_text_hygiene(&en.text);
 
     let ko = format_alert_message(&params, AlertLang::Ko).unwrap();
@@ -671,14 +805,16 @@ fn test_formatter_en_ko_exact_structure_single_button_and_hygiene() {
         ko.reply_markup.inline_keyboard[0][0].text,
         "SuperGuard에서 열기"
     );
+    assert!(ko.reply_markup.inline_keyboard[0][0].url.ends_with("&lang=ko"));
     assert_eq!(
         ko.text,
         format!(
-            "Base Morpho {MIDDLE_DOT} cbBTC/USDC 포지션 <b>HF 1.12</b> (경보 기준 1.15 아래)\n\
-             0xAb12{UNICODE_ELLIPSIS}9F3c {MIDDLE_DOT} 청산까지 하락 여유 {UNICODE_MINUS}10.7%\n\
-             HF 1.45 복구: USDC $1,796 상환 vs cbBTC $2,996 보충 (필요 자본 40.1% 적음)"
+            "<b>HF 1.12</b> {MIDDLE_DOT} Base Morpho cbBTC/USDC (기준 1.15 아래)\n\
+             0xAb12{UNICODE_ELLIPSIS}9F3c {MIDDLE_DOT} 청산까지 하락 여유 10.7%\n\
+             USDC $1,749 상환 {RIGHT_ARROW} HF 1.45 (필요 자본 41% 적음)"
         )
     );
+    assert!(!ko.text.contains('\u{2212}'));
     assert_text_hygiene(&ko.text);
 
     // Omit 3rd line when repay <= 0
@@ -711,22 +847,31 @@ fn test_formatter_en_ko_exact_structure_single_button_and_hygiene() {
             .unwrap();
     assert_text_hygiene(&watch_ko);
 
-    let rec_en = format_recovery_message("morpho-cbbtc-usdc", 1.32, 1.22, AlertLang::En).unwrap();
+    let rec_en = format_recovery_message("morpho-cbbtc-usdc", 1.32, 1.32, AlertLang::En).unwrap();
     assert_eq!(
         rec_en,
         format!(
-            "HF back to 1.32 on Base Morpho {MIDDLE_DOT} cbBTC/USDC (above your 1.22 reset level)"
+            "HF back to 1.32 on Base Morpho {MIDDLE_DOT} cbBTC/USDC (above your 1.32 reset level)"
         )
     );
     assert_text_hygiene(&rec_en);
 
-    let rec_ko = format_recovery_message("morpho-cbbtc-usdc", 1.32, 1.22, AlertLang::Ko).unwrap();
+    let rec_ko = format_recovery_message("morpho-cbbtc-usdc", 1.32, 1.32, AlertLang::Ko).unwrap();
     assert_text_hygiene(&rec_ko);
 }
 
 #[test]
-fn test_deep_link_url_builder_has_canonical_params_and_no_signing_params() {
-    let url = build_deep_link_url(&DeepLinkParams {
+fn test_deep_link_url_builder_validates_hhmm_and_appends_lang_ko() {
+    assert!(is_valid_utc_hhmm("00:00"));
+    assert!(is_valid_utc_hhmm("14:05"));
+    assert!(is_valid_utc_hhmm("23:59"));
+    assert!(!is_valid_utc_hhmm("24:00"));
+    assert!(!is_valid_utc_hhmm("99:99"));
+    assert!(!is_valid_utc_hhmm("14:60"));
+    assert!(!is_valid_utc_hhmm("1:05"));
+    assert!(!is_valid_utc_hhmm(""));
+
+    let url_en = build_deep_link_url(&DeepLinkParams {
         chain_slug: "base".to_string(),
         market_slug: "morpho-cbbtc-usdc".to_string(),
         collateral_usd: 10_000.0,
@@ -735,28 +880,47 @@ fn test_deep_link_url_builder_has_canonical_params_and_no_signing_params() {
         alert_hf: 1.12,
         alert_at_utc: "14:05".to_string(),
         tier: AlertTier::Urgent,
+        lang: AlertLang::En,
     })
     .unwrap();
 
     assert_eq!(
-        url,
+        url_en,
         "https://crypto-mma.github.io/superguard/?chain=base&market=morpho-cbbtc-usdc&collateral=10000&debt=7680&targetHf=1.45&source=tg-alert&alertHf=1.12&alertAt=14:05&utm_source=tg_alert&utm_medium=urgent&utm_campaign=hf_loop"
     );
     for forbidden_param in ["privateKey", "privkey", "sign", "tx=", "calldata", "token="] {
-        assert!(!url.contains(forbidden_param));
+        assert!(!url_en.contains(forbidden_param));
     }
+
+    // Invalid alert_at_utc omitted, AlertLang::Ko appends &lang=ko
+    let url_ko_bad_time = build_deep_link_url(&DeepLinkParams {
+        chain_slug: "ink".to_string(),
+        market_slug: "tydro-kbtc-usdc".to_string(),
+        collateral_usd: 10_000.0,
+        debt_usd: 7_200.0,
+        target_hf: 1.45,
+        alert_hf: 1.21,
+        alert_at_utc: "99:99".to_string(),
+        tier: AlertTier::Watch,
+        lang: AlertLang::Ko,
+    })
+    .unwrap();
+    assert!(!url_ko_bad_time.contains("alertAt="));
+    assert!(url_ko_bad_time.ends_with("&utm_source=tg_alert&utm_medium=watch&utm_campaign=hf_loop&lang=ko"));
 }
 
 #[test]
-fn test_command_parser_valid_and_invalid_inputs() {
+fn test_command_parser_valid_invalid_and_rejects_zero_address() {
     assert_eq!(parse_bot_command("/stop").unwrap(), BotCommand::Stop);
     assert_eq!(
-        parse_bot_command("  /stop@SuperGuardAlertBot  ").unwrap(),
+        parse_telegram_command("  /stop@SuperGuardAlertBot  ").unwrap(),
         BotCommand::Stop
     );
 
-    let w1 = parse_bot_command(&format!("/watch {SAMPLE_ADDR} base morpho-cbbtc-usdc hf<1.15"))
-        .unwrap();
+    let w1 = parse_bot_command(&format!(
+        "/watch {SAMPLE_ADDR} base morpho-cbbtc-usdc hf<1.15"
+    ))
+    .unwrap();
     assert_eq!(
         w1,
         BotCommand::Watch {
@@ -778,13 +942,29 @@ fn test_command_parser_valid_and_invalid_inputs() {
         }
     );
 
+    // Reject zero address across validator, parser, truncator, and hasher (JURY P2-1)
+    assert!(!is_valid_evm_address(ZERO_EVM_ADDRESS));
+    assert_eq!(
+        parse_telegram_command(&format!("/watch {ZERO_EVM_ADDRESS} base morpho-cbbtc-usdc"))
+            .unwrap_err(),
+        TelegramFormatError::InvalidAddress
+    );
+    assert_eq!(
+        truncate_address(ZERO_EVM_ADDRESS).unwrap_err(),
+        TelegramFormatError::InvalidAddress
+    );
+    assert_eq!(
+        hash_wallet_id(ZERO_EVM_ADDRESS).unwrap_err(),
+        TelegramFormatError::InvalidAddress
+    );
+
     // Invalid address (too short / non-hex / no 0x)
     assert_eq!(
         parse_bot_command("/watch 0x1234 base morpho-cbbtc-usdc").unwrap_err(),
         TelegramFormatError::InvalidAddress
     );
     assert_eq!(
-        parse_bot_command("/watch 0xGGGG34567890abcdef1234567890abcdef9F3c base morpho-cbbtc-usdc")
+        parse_bot_command("/watch 0xGGGG34567890abcdef1234567890abcdef129F3c base morpho-cbbtc-usdc")
             .unwrap_err(),
         TelegramFormatError::InvalidAddress
     );
@@ -817,7 +997,9 @@ fn test_command_parser_valid_and_invalid_inputs() {
         Err(TelegramFormatError::ThresholdOutOfRange(_))
     ));
     assert!(matches!(
-        parse_bot_command(&format!("/watch {SAMPLE_ADDR} base morpho-cbbtc-usdc below1.15")),
+        parse_bot_command(&format!(
+            "/watch {SAMPLE_ADDR} base morpho-cbbtc-usdc below1.15"
+        )),
         Err(TelegramFormatError::InvalidThreshold(_))
     ));
 }
@@ -844,7 +1026,7 @@ fn test_privacy_kpi_tracker_stores_only_hashed_ids_never_raw_wallet() {
     let json = serde_json::to_string(&snap).unwrap();
     let lower_json = json.to_lowercase();
     assert!(!lower_json.contains("ab1234567890"));
-    assert!(!lower_json.contains("abcdef9f3c"));
+    assert!(!lower_json.contains("abcdef129f3c"));
     assert!(!lower_json.contains(&SAMPLE_ADDR_LOWER[2..]));
 
     assert!(kpis.unregister_watch(SAMPLE_ADDR).unwrap());

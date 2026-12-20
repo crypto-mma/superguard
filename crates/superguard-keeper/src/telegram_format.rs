@@ -10,8 +10,9 @@ use crate::telegram_alert::{AlertProfile, AlertTier};
 
 pub const SUPERGUARD_WEB_BASE_URL: &str = "https://crypto-mma.github.io/superguard/";
 pub const UNICODE_ELLIPSIS: char = '\u{2026}';
-pub const UNICODE_MINUS: char = '\u{2212}';
+pub const RIGHT_ARROW: char = '\u{2192}';
 pub const MIDDLE_DOT: char = '\u{00B7}';
+pub const ZERO_EVM_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
 
 /// Supported alert message languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -106,7 +107,7 @@ pub fn find_alert_market(slug: &str) -> Option<&'static AlertMarketMeta> {
 /// Errors returned by formatter or command parser.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TelegramFormatError {
-    #[error("invalid EVM address: expected 42-char 0x hex string")]
+    #[error("invalid EVM address: expected non-zero 42-char 0x hex string")]
     InvalidAddress,
     #[error("unknown chain slug: {0}")]
     UnknownChain(String),
@@ -124,16 +125,40 @@ pub enum TelegramFormatError {
     SafeTierNotAlertable,
 }
 
-/// Validate a 42-character `0x` + 40 hex character EVM address.
+/// Validate a non-zero 42-character `0x` + 40 hex character EVM address.
+///
+/// Rejects the zero address `0x0000000000000000000000000000000000000000`.
 pub fn is_valid_evm_address(addr: &str) -> bool {
     let trimmed = addr.trim();
     if trimmed.len() != 42 || !trimmed.starts_with("0x") {
         return false;
     }
-    trimmed[2..].bytes().all(|b| b.is_ascii_hexdigit())
+    if !trimmed[2..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    !trimmed.eq_ignore_ascii_case(ZERO_EVM_ADDRESS)
 }
 
-/// Truncate a valid 42-char EVM address to `0xAb12…9F3c` (first 6 + `…` + last 4).
+/// Strictly validate a 24-hour UTC `HH:MM` timestamp (`00:00..=23:59`).
+pub fn is_valid_utc_hhmm(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() != 5 || bytes[2] != b':' {
+        return false;
+    }
+    if !bytes[0].is_ascii_digit()
+        || !bytes[1].is_ascii_digit()
+        || !bytes[3].is_ascii_digit()
+        || !bytes[4].is_ascii_digit()
+    {
+        return false;
+    }
+    let hour = (bytes[0] - b'0') * 10 + (bytes[1] - b'0');
+    let minute = (bytes[3] - b'0') * 10 + (bytes[4] - b'0');
+    hour <= 23 && minute <= 59
+}
+
+/// Truncate a valid non-zero 42-char EVM address to `0xAb12…9F3c` (first 6 + `…` + last 4).
 pub fn truncate_address(addr: &str) -> Result<String, TelegramFormatError> {
     let trimmed = addr.trim();
     if !is_valid_evm_address(trimmed) {
@@ -173,12 +198,16 @@ pub struct DeepLinkParams {
     pub debt_usd: f64,
     pub target_hf: f64,
     pub alert_hf: f64,
-    /// UTC timestamp in `HH:MM` format.
+    /// UTC timestamp in strict `HH:MM` (`00:00..=23:59`) format; omitted if invalid.
     pub alert_at_utc: String,
     pub tier: AlertTier,
+    pub lang: AlertLang,
 }
 
 /// Build the canonical read-only SuperGuard deep-link URL (zero signing or key params).
+///
+/// Omits `alertAt` if `alert_at_utc` is not a valid `00:00..=23:59` timestamp,
+/// and appends `&lang=ko` when `AlertLang::Ko` is selected.
 pub fn build_deep_link_url(params: &DeepLinkParams) -> Result<String, TelegramFormatError> {
     let utm_medium = params
         .tier
@@ -194,14 +223,28 @@ pub fn build_deep_link_url(params: &DeepLinkParams) -> Result<String, TelegramFo
     } else {
         0
     };
-    Ok(format!(
-        "{SUPERGUARD_WEB_BASE_URL}?chain={}&market={}&collateral={collateral}&debt={debt}&targetHf={:.2}&source=tg-alert&alertHf={:.2}&alertAt={}&utm_source=tg_alert&utm_medium={utm_medium}&utm_campaign=hf_loop",
+
+    let mut url = format!(
+        "{SUPERGUARD_WEB_BASE_URL}?chain={}&market={}&collateral={collateral}&debt={debt}&targetHf={:.2}&source=tg-alert&alertHf={:.2}",
         params.chain_slug,
         params.market_slug,
         params.target_hf,
         params.alert_hf,
-        params.alert_at_utc,
-    ))
+    );
+
+    if is_valid_utc_hhmm(&params.alert_at_utc) {
+        url.push_str(&format!("&alertAt={}", params.alert_at_utc.trim()));
+    }
+
+    url.push_str(&format!(
+        "&utm_source=tg_alert&utm_medium={utm_medium}&utm_campaign=hf_loop"
+    ));
+
+    if params.lang == AlertLang::Ko {
+        url.push_str("&lang=ko");
+    }
+
+    Ok(url)
 }
 
 /// Telegram InlineKeyboardButton (URL-only, 1-way).
@@ -285,7 +328,11 @@ impl AlertMessageParams {
     }
 }
 
-/// Format an EN or KO Telegram alert with up to 3 lines and exactly 1 inline URL button.
+/// Format an EN or KO Telegram alert with up to 3 compact lines and exactly 1 inline URL button.
+///
+/// Leads both EN and KO line 1 with bold `HF`, displays positive drop-buffer headroom
+/// (`10.7% drop buffer to liquidation` / `청산까지 하락 여유 10.7%`), and omits line 3
+/// when repay amount is `<= 0`.
 pub fn format_alert_message(
     params: &AlertMessageParams,
     lang: AlertLang,
@@ -303,6 +350,7 @@ pub fn format_alert_message(
         alert_hf: params.current_hf,
         alert_at_utc: params.alert_at_utc.clone(),
         tier: params.tier,
+        lang,
     })?;
 
     let drop_pct = (drop_buffer(params.current_hf) * 100.0).max(0.0);
@@ -311,21 +359,18 @@ pub fn format_alert_message(
     let (text, button_label) = match lang {
         AlertLang::En => {
             let line1 = format!(
-                "<b>HF {:.2}</b> on {} {MIDDLE_DOT} {} (below {:.2})",
+                "<b>HF {:.2}</b> {MIDDLE_DOT} {} {} (below {:.2})",
                 params.current_hf, meta.protocol_display, meta.pair_label, params.threshold_hf
             );
-            let line2 = format!(
-                "{short_addr} {MIDDLE_DOT} Drop buffer {UNICODE_MINUS}{drop_pct:.1}% to liquidation"
-            );
+            let line2 =
+                format!("{short_addr} {MIDDLE_DOT} {drop_pct:.1}% drop buffer to liquidation");
             let full = if let Some(def) = defense {
+                let less_cap_rounded = def.less_capital_pct.round() as u64;
                 let line3 = format!(
-                    "To reach HF {:.2}: Repay {} {} vs Add {} {} ({:.1}% less capital)",
-                    def.target_hf,
+                    "Repay {} {} {RIGHT_ARROW} HF {:.2} ({less_cap_rounded}% less capital)",
                     format_usd_commas(def.repay_usd),
                     meta.debt_asset,
-                    format_usd_commas(def.add_collateral_usd),
-                    meta.collateral_asset,
-                    def.less_capital_pct,
+                    def.target_hf,
                 );
                 format!("{line1}\n{line2}\n{line3}")
             } else {
@@ -335,21 +380,17 @@ pub fn format_alert_message(
         }
         AlertLang::Ko => {
             let line1 = format!(
-                "{} {MIDDLE_DOT} {} 포지션 <b>HF {:.2}</b> (경보 기준 {:.2} 아래)",
-                meta.protocol_display, meta.pair_label, params.current_hf, params.threshold_hf
+                "<b>HF {:.2}</b> {MIDDLE_DOT} {} {} (기준 {:.2} 아래)",
+                params.current_hf, meta.protocol_display, meta.pair_label, params.threshold_hf
             );
-            let line2 = format!(
-                "{short_addr} {MIDDLE_DOT} 청산까지 하락 여유 {UNICODE_MINUS}{drop_pct:.1}%"
-            );
+            let line2 = format!("{short_addr} {MIDDLE_DOT} 청산까지 하락 여유 {drop_pct:.1}%");
             let full = if let Some(def) = defense {
+                let less_cap_rounded = def.less_capital_pct.round() as u64;
                 let line3 = format!(
-                    "HF {:.2} 복구: {} {} 상환 vs {} {} 보충 (필요 자본 {:.1}% 적음)",
-                    def.target_hf,
+                    "{} {} 상환 {RIGHT_ARROW} HF {:.2} (필요 자본 {less_cap_rounded}% 적음)",
                     meta.debt_asset,
                     format_usd_commas(def.repay_usd),
-                    meta.collateral_asset,
-                    format_usd_commas(def.add_collateral_usd),
-                    def.less_capital_pct,
+                    def.target_hf,
                 );
                 format!("{line1}\n{line2}\n{line3}")
             } else {
@@ -506,6 +547,11 @@ pub fn parse_bot_command(input: &str) -> Result<BotCommand, TelegramFormatError>
         market_slug: meta.slug.to_string(),
         custom_threshold_hf,
     })
+}
+
+/// Alias for `parse_bot_command`.
+pub fn parse_telegram_command(input: &str) -> Result<BotCommand, TelegramFormatError> {
+    parse_bot_command(input)
 }
 
 /// Compute a privacy-preserving Keccak-256 hash ID for a watched EVM address.

@@ -4,10 +4,11 @@ import { MARKET_BY_ID } from '../markets';
 import { analyzePosition } from '../math';
 import {
   EMODE_HIGH_LLTV_ALERT_THRESHOLDS,
+  RIGHT_ARROW,
   SAMPLE_TRUNCATED_ADDRESS,
   STANDARD_ALERT_THRESHOLDS,
   UNICODE_ELLIPSIS,
-  UNICODE_MINUS,
+  ZERO_EVM_ADDRESS,
   buildTelegramAlertPreview,
   buildWatchCommand,
   formatDeepLinkStripText,
@@ -15,6 +16,7 @@ import {
   getDefaultAlertThreshold,
   isAlreadyBelowThreshold,
   isValidEvmAddress,
+  isValidPublicAddress,
   normalizeBotHandle,
   parseTelegramDeepLink,
   resolveInitialStateFromSearch,
@@ -23,6 +25,7 @@ import {
 import { DEFAULT_STATE } from '../urlState';
 
 const VALID_ADDR = '0xAb1234567890abcdef1234567890abcdef129F3c';
+const OTHER_ADDR = '0x99887766554433221100aabbccddeeff00112233';
 
 const FORBIDDEN_WORDS = [
   'urgent',
@@ -78,21 +81,24 @@ describe('Stage 2 Telegram HF Alert thresholds and defaults', () => {
     expect(getDefaultAlertThreshold(emode, 1.08)).toBe(1.05);
     expect(getDefaultAlertThreshold(emode, 1.01)).toBe(1.02);
 
-    expect(isAlreadyBelowThreshold(1.12, 1.15)).toBe(true);
+    expect(isAlreadyBelowThreshold(1.21, 1.25)).toBe(true);
     expect(isAlreadyBelowThreshold(1.15, 1.15)).toBe(false);
     expect(isAlreadyBelowThreshold(Number.POSITIVE_INFINITY, 1.25)).toBe(false);
   });
 });
 
-describe('Address validation, truncation, bot handle, and /watch command builder', () => {
-  it('validates 42-char 0x hex addresses and truncates as 0xAb12…9F3c', () => {
-    expect(isValidEvmAddress(VALID_ADDR)).toBe(true);
+describe('Address validation, zero-address rejection, truncation, and /watch command', () => {
+  it('validates non-zero 42-char 0x hex addresses, rejects zero address, and truncates cleanly', () => {
+    expect(isValidPublicAddress(VALID_ADDR)).toBe(true);
     expect(isValidEvmAddress(`  ${VALID_ADDR}  `)).toBe(true);
+    expect(isValidPublicAddress(ZERO_EVM_ADDRESS)).toBe(false);
+    expect(isValidEvmAddress(ZERO_EVM_ADDRESS.toUpperCase())).toBe(false);
     expect(isValidEvmAddress('0x1234')).toBe(false);
     expect(isValidEvmAddress('Ab1234567890abcdef1234567890abcdef129F3c')).toBe(false);
     expect(isValidEvmAddress('0xZZZZ34567890abcdef1234567890abcdef129F3c')).toBe(false);
 
     expect(truncateEvmAddress(VALID_ADDR)).toBe(`0xAb12${UNICODE_ELLIPSIS}9F3c`);
+    expect(truncateEvmAddress(ZERO_EVM_ADDRESS)).toBe(SAMPLE_TRUNCATED_ADDRESS);
     expect(truncateEvmAddress('bad-addr')).toBe(SAMPLE_TRUNCATED_ADDRESS);
   });
 
@@ -126,7 +132,7 @@ describe('Address validation, truncation, bot handle, and /watch command builder
 });
 
 describe('Dynamic Telegram alert preview (EN & KO)', () => {
-  it('builds exact 3-line EN and KO alerts with Unicode minus and single button label', () => {
+  it('builds compact 3-line EN and KO alerts leading with HF and positive drop buffer', () => {
     const market = MARKET_BY_ID['morpho-cbbtc-usdc'];
     const analysis = analyzePosition({
       market,
@@ -147,9 +153,11 @@ describe('Dynamic Telegram alert preview (EN & KO)', () => {
     });
 
     expect(en.hfBold).toBe('HF 1.12');
-    expect(en.line1Plain).toBe('HF 1.12 on Base Morpho · cbBTC/USDC (below 1.15)');
-    expect(en.line2).toBe(`0xAb12${UNICODE_ELLIPSIS}9F3c · Drop buffer ${UNICODE_MINUS}10.7% to liquidation`);
-    expect(en.line3).toContain('To reach HF 1.45: Repay $1,749 USDC vs Add $2,949 cbBTC (40.7% less capital)');
+    expect(en.line1BeforeBold).toBe('');
+    expect(en.line1Plain).toBe('HF 1.12 · Base Morpho cbBTC/USDC (below 1.15)');
+    expect(en.line2).toBe(`0xAb12${UNICODE_ELLIPSIS}9F3c · 10.7% drop buffer to liquidation`);
+    expect(en.line2).not.toContain('\u2212');
+    expect(en.line3).toBe(`Repay $1,749 USDC ${RIGHT_ARROW} HF 1.45 (41% less capital)`);
     expect(en.buttonLabel).toBe('Open in SuperGuard');
     assertNoForbiddenCopy(`${en.line1Plain}\n${en.line2}\n${en.line3 ?? ''}\n${en.buttonLabel}`);
 
@@ -162,11 +170,53 @@ describe('Dynamic Telegram alert preview (EN & KO)', () => {
       address: '',
       lang: 'ko',
     });
-    expect(ko.line1Plain).toBe('Base Morpho · cbBTC/USDC 포지션 HF 1.12 (경보 기준 1.15 아래)');
-    expect(ko.line2).toBe(`0xAb12${UNICODE_ELLIPSIS}9F3c · 청산까지 하락 여유 ${UNICODE_MINUS}10.7%`);
-    expect(ko.line3).toContain('HF 1.45 복구: USDC $1,749 상환 vs cbBTC $2,949 보충 (필요 자본 40.7% 적음)');
+    expect(ko.line1BeforeBold).toBe('');
+    expect(ko.line1Plain).toBe('HF 1.12 · Base Morpho cbBTC/USDC (기준 1.15 아래)');
+    expect(ko.line2).toBe(`0xAb12${UNICODE_ELLIPSIS}9F3c · 청산까지 하락 여유 10.7%`);
+    expect(ko.line2).not.toContain('\u2212');
+    expect(ko.line3).toBe(`USDC $1,749 상환 ${RIGHT_ARROW} HF 1.45 (필요 자본 41% 적음)`);
     expect(ko.buttonLabel).toBe('SuperGuard에서 열기');
     assertNoForbiddenCopy(`${ko.line1Plain}\n${ko.line2}\n${ko.line3 ?? ''}\n${ko.buttonLabel}`);
+  });
+
+  it('updates preview address, threshold, example HF, and repay amount interactively when user changes inputs', () => {
+    const market = MARKET_BY_ID['tydro-kbtc-usdc'];
+    const analysis = analyzePosition({
+      market,
+      collateralUsd: 10000,
+      debtUsd: 7200,
+      volRegime: 'normal',
+      targetHf: 1.45,
+    });
+
+    const initial = buildTelegramAlertPreview({
+      market,
+      collateralUsd: 10000,
+      debtUsd: 7200,
+      analysis,
+      threshold: 1.15,
+      address: '',
+      lang: 'en',
+    });
+    expect(initial.line1Plain).toBe('HF 1.12 · Ink Tydro kBTC/USDC (below 1.15)');
+    expect(initial.line2).toContain(SAMPLE_TRUNCATED_ADDRESS);
+    expect(initial.line3).toBe(`Repay $1,639 USDC ${RIGHT_ARROW} HF 1.45 (40% less capital)`);
+
+    // User enters a valid 0x address and selects HF 1.07 chip -> preview updates immediately
+    const updated = buildTelegramAlertPreview({
+      market,
+      collateralUsd: 10000,
+      debtUsd: 7200,
+      analysis,
+      threshold: 1.07,
+      address: OTHER_ADDR,
+      lang: 'en',
+    });
+    expect(updated.line1Plain).toBe('HF 1.04 · Ink Tydro kBTC/USDC (below 1.07)');
+    expect(updated.line2).toContain(`0x9988${UNICODE_ELLIPSIS}2233`);
+    expect(updated.line2).toBe(`0x9988${UNICODE_ELLIPSIS}2233 · 3.8% drop buffer to liquidation`);
+    expect(updated.line3).toBe(`Repay $2,036 USDC ${RIGHT_ARROW} HF 1.45 (40% less capital)`);
+    expect(updated.line3).not.toBe(initial.line3);
   });
 
   it('omits the 3rd defense line cleanly when debt is zero (repay <= 0)', () => {
@@ -191,7 +241,7 @@ describe('Dynamic Telegram alert preview (EN & KO)', () => {
   });
 });
 
-describe('Telegram deep-link parser and return strip formatting', () => {
+describe('Telegram deep-link parser security, strict alertAt, and return strip', () => {
   it('parses valid ?source=tg-alert link, restores calculator state, and formats EN/KO strip', () => {
     const search =
       '?chain=base&market=morpho-cbbtc-usdc&collateral=10000&debt=7680&targetHf=1.45&source=tg-alert&alertHf=1.12&alertAt=14:05&utm_source=tg_alert&utm_medium=urgent&utm_campaign=hf_loop';
@@ -242,6 +292,44 @@ describe('Telegram deep-link parser and return strip formatting', () => {
     expect(koChanged).toBe(
       '텔레그램 경보에서 열었어요 · 경보 당시 HF 1.12 (14:05 UTC) · 알림 시점 값으로 채워졌어요 · 현재 1.45',
     );
+  });
+
+  it('rejects sensitive/signing params, out-of-range alertAt (99:99, 24:00), and XSS payloads', () => {
+    const baseValid =
+      '?chain=base&market=morpho-cbbtc-usdc&collateral=10000&debt=7680&targetHf=1.45&source=tg-alert&alertHf=1.12';
+
+    // Sensitive/signing parameters (case-insensitive)
+    for (const badParam of [
+      'privateKey=0xdeadbeef',
+      'PRIVKEY=abc',
+      'mnemonic=word1+word2',
+      'seed=1234',
+      'sign=true',
+      'calldata=0x1234',
+      'tx=0xabcd',
+      'token=bot123456',
+    ]) {
+      const parsed = parseTelegramDeepLink(`${baseValid}&${badParam}`);
+      expect(parsed.status).toBe('invalid');
+    }
+
+    // Strict alertAt 00:00..23:59 validation
+    expect(parseTelegramDeepLink(`${baseValid}&alertAt=00:00`).status).toBe('valid');
+    expect(parseTelegramDeepLink(`${baseValid}&alertAt=23:59`).status).toBe('valid');
+    expect(parseTelegramDeepLink(`${baseValid}&alertAt=99:99`).status).toBe('invalid');
+    expect(parseTelegramDeepLink(`${baseValid}&alertAt=24:00`).status).toBe('invalid');
+    expect(parseTelegramDeepLink(`${baseValid}&alertAt=14:60`).status).toBe('invalid');
+
+    // XSS payloads rejected
+    expect(
+      parseTelegramDeepLink(`${baseValid}&alertAt=${encodeURIComponent('<script>alert(1)</script>')}`)
+        .status,
+    ).toBe('invalid');
+    expect(
+      parseTelegramDeepLink(
+        `${baseValid}&utm_campaign=${encodeURIComponent('<script>alert(1)</script>')}`,
+      ).status,
+    ).toBe('invalid');
   });
 
   it('flags broken, mismatched, or unsupported ?source=tg-alert links and falls back cleanly', () => {

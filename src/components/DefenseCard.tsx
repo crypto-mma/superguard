@@ -227,7 +227,7 @@ export function DefenseCard({
                 ? copy.previewRepayBtn(formatUsd(analysis.repayUsd))
                 : copy.previewTopUpBtn(formatUsd(analysis.addCollateralUsd))}
             </button>
-            <p className="text-center text-[12.5px] leading-snug text-[#6B7684] sm:text-left">
+            <p className="break-keep text-center text-[12.5px] leading-snug text-[#6B7684] sm:text-left">
               {copy.previewOptionalNote}
             </p>
           </div>
@@ -236,7 +236,7 @@ export function DefenseCard({
 
       {/* Plain Penalty Summary */}
       <div className="pt-0.5">
-        <p className="text-[13px] leading-relaxed text-[#191F28] tabular-nums">
+        <p className="break-keep text-[13px] leading-relaxed text-[#191F28] tabular-nums">
           {penaltyPlainLine}
         </p>
       </div>
