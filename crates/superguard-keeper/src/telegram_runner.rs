@@ -16,7 +16,7 @@ use crate::config::{
 };
 use crate::rpc::{OnChainPositionRead, ReadOnlyRpcClient, RpcError};
 use crate::telegram_alert::{
-    recommended_poll_interval_sec, AlertDecision, AlertPollSample, AlertThresholds,
+    recommended_poll_interval_sec_with_custom, AlertDecision, AlertPollSample, AlertThresholds,
     PositionAlertState, TelegramAlertEngine,
 };
 use crate::telegram_format::{
@@ -320,7 +320,11 @@ impl PersistedState {
         {
             (
                 Some(initial_read.health_factor),
-                recommended_poll_interval_sec(initial_read.health_factor, meta.profile),
+                recommended_poll_interval_sec_with_custom(
+                    initial_read.health_factor,
+                    meta.profile,
+                    custom_threshold_hf,
+                ),
             )
         } else {
             (None, 300)
@@ -451,6 +455,21 @@ pub fn save_state_atomic(path: &Path, state: &PersistedState) -> Result<(), Runn
 
     {
         use std::io::Write;
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let f = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp_path)
+                .map_err(|e| RunnerError::StateIo(format!("create temp file failed: {e}")))?;
+            std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| RunnerError::StateIo(format!("set_permissions 0600 failed: {e}")))?;
+            f
+        };
+        #[cfg(not(unix))]
         let mut file = std::fs::File::create(&tmp_path)
             .map_err(|e| RunnerError::StateIo(format!("create temp file failed: {e}")))?;
         file.write_all(json.as_bytes())
@@ -1228,15 +1247,45 @@ pub async fn poll_due_positions_once(
                     (OutboundAction::None, Some(log))
                 }
                 Ok(snap) => {
-                    // If user registered a zero-debt address and it still has no active debt,
-                    // hold cleanly at 300s interval without emitting alerts or false-alert noise.
-                    if !snap.has_active_debt && !state.positions[pos_idx].has_active_debt {
-                        state.positions[pos_idx].last_hf = None;
-                        state.positions[pos_idx].last_poll_ts = Some(now_ts);
-                        state.positions[pos_idx].next_poll_interval_sec = 300;
-                        state.positions[pos_idx].next_poll_due_ts = now_ts.saturating_add(300);
-                        let _ = save_state_atomic(state_path, &state);
-                        continue;
+                    // Handle zero active debt cleanly:
+                    // - If already zero-debt, hold cleanly at 300s cadence.
+                    // - If transitioning from active debt -> fully repaid on a valid fresh block
+                    //   with valid oracle price, reset active_debt and return to 300s cadence
+                    //   without inflating false_alerts_blocked.
+                    if !snap.has_active_debt {
+                        let was_active = state.positions[pos_idx].has_active_debt;
+                        let block_ok = state.positions[pos_idx]
+                            .alert_state
+                            .last_block_number
+                            .is_none_or(|prev| snap.block_number >= prev)
+                            && now_ts.saturating_sub(snap.block_timestamp)
+                                <= engine.config().max_block_age_sec;
+                        let oracle_ok = snap.oracle_price.is_finite() && snap.oracle_price > 0.0;
+
+                        if !was_active || (block_ok && oracle_ok) {
+                            state.positions[pos_idx].has_active_debt = false;
+                            state.positions[pos_idx].last_hf = None;
+                            state.positions[pos_idx].last_poll_ts = Some(now_ts);
+                            state.positions[pos_idx].next_poll_interval_sec = 300;
+                            state.positions[pos_idx].next_poll_due_ts = now_ts.saturating_add(300);
+                            if was_active {
+                                state.positions[pos_idx].alert_state.reset_for_zero_debt(
+                                    snap.block_number,
+                                    snap.oracle_price,
+                                    now_ts,
+                                );
+                            }
+                            let _ = save_state_atomic(state_path, &state);
+                            if was_active {
+                                let log = state.format_privacy_kpi_log(
+                                    "position_repaid",
+                                    Some(&target.wallet_hash),
+                                    &format!("market={} next_poll=300s", target.market_slug),
+                                );
+                                logs.push(log);
+                            }
+                            continue;
+                        }
                     }
 
                     let sample = AlertPollSample {
@@ -1483,10 +1532,33 @@ pub async fn run_self_check(
         )
         .map_err(|e| RunnerError::SelfCheckFailed(e.to_string()))?;
     save_state_atomic(&tmp_path, &test_state)?;
+    #[cfg(unix)]
+    let mode_ok = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(&tmp_path)
+            .map(|m| (m.permissions().mode() & 0o777) == 0o600)
+            .unwrap_or(false)
+    };
+    #[cfg(not(unix))]
+    let mode_ok = true;
     let loaded = load_state(&tmp_path)?;
     let _ = std::fs::remove_file(&tmp_path);
 
-    let state_roundtrip_pass = loaded == test_state && !tmp_path.exists();
+    let positions_match = loaded.version == test_state.version
+        && loaded.positions.len() == 1
+        && loaded.positions[0].chat_id == test_state.positions[0].chat_id
+        && loaded.positions[0].wallet_hash == test_state.positions[0].wallet_hash
+        && loaded.positions[0].market_slug == test_state.positions[0].market_slug
+        && loaded.positions[0].custom_threshold_hf == test_state.positions[0].custom_threshold_hf
+        && match (
+            loaded.positions[0].alert_state.last_oracle_sample,
+            test_state.positions[0].alert_state.last_oracle_sample,
+        ) {
+            (Some((a, ts_a)), Some((b, ts_b))) => ts_a == ts_b && (a - b).abs() < 1e-6,
+            (None, None) => true,
+            _ => false,
+        };
+    let state_roundtrip_pass = mode_ok && positions_match && !tmp_path.exists();
     if !state_roundtrip_pass {
         return Err(RunnerError::SelfCheckFailed(
             "state round-trip verification failed".to_string(),

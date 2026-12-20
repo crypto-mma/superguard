@@ -90,8 +90,9 @@ impl AlertThresholds {
         let urgent_recover = self.urgent_recover.min(watch_recover);
         let critical_enter = self.critical_enter.min(urgent_enter);
         let critical_recover = self.critical_recover.min(urgent_recover);
+        let near_margin = (self.near_watch_hf - self.watch_enter).max(0.10);
         let near_watch_hf = if watch_enter > self.watch_enter {
-            self.near_watch_hf.max(watch_enter + 0.15)
+            self.near_watch_hf.max(watch_enter + near_margin)
         } else {
             self.near_watch_hf
         };
@@ -198,16 +199,14 @@ impl TelegramAlertConfig {
     }
 }
 
-/// Adaptive polling interval in seconds based on HF and market profile.
+/// Adaptive polling interval in seconds based on HF and explicit thresholds.
 ///
-/// - Safe (`>= 1.50` Standard / `>= 1.20` E-Mode): `300s`
-/// - Watch or near-Watch (`< 1.50` Standard / `< 1.20` E-Mode): `60s`
-/// - Urgent / Critical (`< 1.15` Standard / `< 1.05` E-Mode): `15s`
-pub fn recommended_poll_interval_sec(hf: f64, profile: AlertProfile) -> u64 {
+/// Honors custom thresholds higher than the default `watch_enter` so approaching a custom
+/// threshold transitions into the `60s` cadence rather than staying at `300s`.
+pub fn recommended_poll_interval_sec_for_thresholds(hf: f64, thresholds: AlertThresholds) -> u64 {
     if hf.is_nan() || hf <= 0.0 {
         return 300;
     }
-    let thresholds = AlertThresholds::for_profile(profile);
     if hf >= thresholds.near_watch_hf {
         300
     } else if hf >= thresholds.urgent_enter {
@@ -215,6 +214,29 @@ pub fn recommended_poll_interval_sec(hf: f64, profile: AlertProfile) -> u64 {
     } else {
         15
     }
+}
+
+/// Adaptive polling interval in seconds based on HF, market profile, and optional custom threshold.
+pub fn recommended_poll_interval_sec_with_custom(
+    hf: f64,
+    profile: AlertProfile,
+    custom_threshold_hf: Option<f64>,
+) -> u64 {
+    let base = AlertThresholds::for_profile(profile);
+    let thresholds = match custom_threshold_hf {
+        Some(custom) => base.with_custom_watch_threshold(custom),
+        None => base,
+    };
+    recommended_poll_interval_sec_for_thresholds(hf, thresholds)
+}
+
+/// Adaptive polling interval in seconds based on HF and market profile.
+///
+/// - Safe (`>= 1.50` Standard / `>= 1.20` E-Mode): `300s`
+/// - Watch or near-Watch (`< 1.50` Standard / `< 1.20` E-Mode): `60s`
+/// - Urgent / Critical (`< 1.15` Standard / `< 1.05` E-Mode): `15s`
+pub fn recommended_poll_interval_sec(hf: f64, profile: AlertProfile) -> u64 {
+    recommended_poll_interval_sec_for_thresholds(hf, AlertThresholds::for_profile(profile))
 }
 
 /// Single read-only on-chain poll sample fed into the alert engine.
@@ -491,7 +513,7 @@ impl PositionAlertState {
         self.prune_daily_window(sample.now_ts, config.daily_cap_window_sec);
 
         let raw_tier = thresholds.classify_raw_tier(sample.hf);
-        let next_poll_sec = recommended_poll_interval_sec(sample.hf, self.profile);
+        let next_poll_sec = recommended_poll_interval_sec_for_thresholds(sample.hf, thresholds);
 
         // Case A: Currently Safe (no active alert).
         if self.active_tier == AlertTier::Safe {
@@ -770,6 +792,17 @@ impl PositionAlertState {
         self.step_down_streak = 0;
         self.last_alert_ts = None;
         self.last_alert_hf = None;
+    }
+
+    /// Cleanly reset active alert tiers/streaks when a previously active position is fully repaid,
+    /// preserving block freshness and oracle baseline markers.
+    pub fn reset_for_zero_debt(&mut self, block_number: u64, oracle_price: f64, now_ts: u64) {
+        self.reset_active_state();
+        self.consecutive_rpc_failures = 0;
+        self.last_block_number = Some(block_number);
+        if oracle_price.is_finite() && oracle_price > 0.0 {
+            self.last_oracle_sample = Some((oracle_price, now_ts));
+        }
     }
 
     pub fn watch_urgent_sent_in_window(&self, now_ts: u64, window_sec: u64) -> usize {

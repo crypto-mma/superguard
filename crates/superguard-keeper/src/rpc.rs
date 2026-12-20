@@ -233,7 +233,7 @@ pub fn compute_morpho_position_read(
     let safe_loan_usd = if loan_usd_price.is_finite() && loan_usd_price > 0.0 {
         loan_usd_price
     } else {
-        1.0
+        0.0
     };
     let oracle_price_usd = oracle_price_in_loan * safe_loan_usd;
 

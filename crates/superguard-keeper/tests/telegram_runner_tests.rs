@@ -10,7 +10,10 @@ use superguard_keeper::rpc::{
     MorphoMarketSnapshot, MorphoPositionSnapshot, OnChainPositionRead, RpcError,
     TydroAccountSnapshot,
 };
-use superguard_keeper::telegram_alert::{AlertTier, TelegramAlertEngine};
+use superguard_keeper::telegram_alert::{
+    recommended_poll_interval_sec_with_custom, AlertDecision, AlertPollSample, AlertProfile,
+    AlertTier, InvalidMetricReason, PositionAlertState, TelegramAlertEngine,
+};
 use superguard_keeper::telegram_format::{
     hash_wallet_id, AlertLang, TelegramFormatError, TelegramSendMessagePayload,
 };
@@ -374,6 +377,16 @@ fn test_atomic_state_persistence_roundtrip() {
         .expect("upsert");
 
     save_state_atomic(&path, &state).expect("atomic save");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::metadata(&path).expect("state file metadata");
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            0o600,
+            "state file permissions must be 0600"
+        );
+    }
     let loaded = load_state(&path).expect("reload");
     assert_eq!(loaded, state);
 
@@ -700,4 +713,175 @@ async fn test_monitor_loop_hysteresis_fail_closed_silent_stepdown_and_recovery()
     assert_eq!(final_state.false_alerts_blocked, 4); // 1 stale + 3 RPC failures
 
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn test_morpho_zero_loan_oracle_price_fails_closed_without_dollar_one_fallback() {
+    let user: Address = WALLET_1.parse().expect("valid addr");
+    let cbbtc_weth = find_morpho_market_spec("morpho-cbbtc-weth").expect("cbbtc-weth spec");
+    let oracle_30_weth = U256::from(30u64) * U256::from(10u64).pow(U256::from(46u64));
+    let weth_20_raw: u128 = 20_000_000_000_000_000_000;
+    let weth_pos = MorphoPositionSnapshot {
+        market_id: cbbtc_weth.market_id(),
+        user,
+        supply_shares: U256::ZERO,
+        borrow_shares: weth_20_raw * 1_000_000,
+        collateral: 100_000_000,
+    };
+    let weth_mkt = MorphoMarketSnapshot {
+        market_id: cbbtc_weth.market_id(),
+        total_supply_assets: weth_20_raw * 2,
+        total_supply_shares: weth_20_raw * 2_000_000,
+        total_borrow_assets: weth_20_raw,
+        total_borrow_shares: weth_20_raw * 1_000_000,
+        last_update: 1_766_240_000,
+        fee: 0,
+    };
+
+    for invalid_loan_usd in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+        let snap = compute_morpho_position_read(
+            &weth_pos,
+            &weth_mkt,
+            oracle_30_weth,
+            invalid_loan_usd,
+            cbbtc_weth,
+            25_000_010,
+            1_766_240_020,
+        );
+        // Zero / invalid loan oracle price must NEVER fall back to $1.0.
+        assert_eq!(snap.oracle_price, 0.0);
+        assert_eq!(snap.collateral_usd, 0.0);
+        assert_eq!(snap.debt_usd, 0.0);
+        assert!(snap.has_active_debt);
+
+        // Feeding into TelegramAlertEngine triggers Fail-Closed Guard #1 (zero alerts).
+        let engine = TelegramAlertEngine::default();
+        let mut alert_state = PositionAlertState::new(AlertProfile::EModeHighLltv);
+        let decision = engine.evaluate(
+            &mut alert_state,
+            &AlertPollSample {
+                hf: snap.health_factor,
+                collateral_usd: snap.collateral_usd,
+                debt_usd: snap.debt_usd,
+                oracle_price: snap.oracle_price,
+                block_number: snap.block_number,
+                block_timestamp: snap.block_timestamp,
+                now_ts: 1_766_240_025,
+                secondary_oracle_price: None,
+            },
+            None,
+        );
+        assert!(matches!(
+            decision,
+            AlertDecision::BlockedInvalidMetrics {
+                reason: InvalidMetricReason::ZeroOrInvalidDebt
+            }
+        ));
+    }
+}
+
+#[tokio::test]
+async fn test_full_repayment_transitions_cleanly_to_300s_without_false_alert_inflation() {
+    let path = temp_state_path("full-repay");
+    let _ = std::fs::remove_file(&path);
+    let state = Arc::new(Mutex::new(PersistedState::default()));
+    let sender = RecordingSender::default();
+    let engine = TelegramAlertEngine::default();
+
+    // Register an active-debt position near Urgent (HF 1.12 -> 15s polling).
+    let init_reader = ScriptedReader::fixed(active_read(1.12, 2_000, 20_000, 95_000.0));
+    handle_incoming_message(
+        &make_msg(
+            700,
+            Some("en"),
+            &format!("/watch {WALLET_1} base morpho-cbbtc-usdc hf<1.15"),
+        ),
+        &state,
+        &path,
+        &init_reader,
+        &sender,
+        20_005,
+    )
+    .await
+    .expect("watch");
+
+    {
+        let st = state.lock().await;
+        assert!(st.positions[0].has_active_debt);
+        assert_eq!(st.positions[0].next_poll_interval_sec, 15);
+        assert_eq!(st.false_alerts_blocked, 0);
+    }
+
+    // User fully repays debt on a fresh block with valid oracle price.
+    let repaid_reader = ScriptedReader::fixed(zero_debt_read(2_005, 20_018));
+    {
+        let mut st = state.lock().await;
+        st.positions[0].next_poll_due_ts = 20_020;
+    }
+    let logs = poll_due_positions_once(&state, &path, &engine, &repaid_reader, &sender, 20_020).await;
+
+    let final_state = state.lock().await;
+    assert!(!final_state.positions[0].has_active_debt);
+    assert_eq!(final_state.positions[0].last_hf, None);
+    assert_eq!(final_state.positions[0].next_poll_interval_sec, 300);
+    assert_eq!(final_state.positions[0].next_poll_due_ts, 20_320);
+    assert_eq!(final_state.positions[0].alert_state.active_tier, AlertTier::Safe);
+    assert_eq!(final_state.false_alerts_blocked, 0);
+    assert_eq!(final_state.alerts_sent, 0);
+    assert!(sender.html_alerts.lock().await.is_empty());
+    assert!(logs.iter().any(|l| l.contains("event=position_repaid")));
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn test_custom_threshold_higher_than_default_switches_to_60s_poll_cadence() {
+    // Standard default near_watch_hf is 1.50 (watch_enter 1.25, margin 0.25).
+    // With custom threshold 1.80, near_watch_hf becomes 2.05.
+    assert_eq!(
+        recommended_poll_interval_sec_with_custom(1.95, AlertProfile::Standard, None),
+        300
+    );
+    assert_eq!(
+        recommended_poll_interval_sec_with_custom(1.95, AlertProfile::Standard, Some(1.80)),
+        60
+    );
+    assert_eq!(
+        recommended_poll_interval_sec_with_custom(2.10, AlertProfile::Standard, Some(1.80)),
+        300
+    );
+
+    // Engine evaluation also returns next_poll_sec = 60 when approaching higher custom threshold.
+    let engine = TelegramAlertEngine::default();
+    let mut alert_state = PositionAlertState::new(AlertProfile::Standard);
+    let dec = engine.evaluate(
+        &mut alert_state,
+        &AlertPollSample {
+            hf: 1.95,
+            collateral_usd: 10_000.0,
+            debt_usd: 4_410.0,
+            oracle_price: 95_000.0,
+            block_number: 3_000,
+            block_timestamp: 30_000,
+            now_ts: 30_005,
+            secondary_oracle_price: None,
+        },
+        Some(1.80),
+    );
+    assert_eq!(dec, AlertDecision::NoAlertSafe { next_poll_sec: 60 });
+
+    // E-Mode default near_watch_hf is 1.20 (watch_enter 1.10, margin 0.10).
+    // With custom threshold 1.30, near_watch_hf becomes 1.40.
+    assert_eq!(
+        recommended_poll_interval_sec_with_custom(1.35, AlertProfile::EModeHighLltv, None),
+        300
+    );
+    assert_eq!(
+        recommended_poll_interval_sec_with_custom(1.35, AlertProfile::EModeHighLltv, Some(1.30)),
+        60
+    );
+    assert_eq!(
+        recommended_poll_interval_sec_with_custom(1.45, AlertProfile::EModeHighLltv, Some(1.30)),
+        300
+    );
 }
