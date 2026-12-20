@@ -4,9 +4,11 @@ import { ActionBar } from './components/ActionBar';
 import { DefenseCard } from './components/DefenseCard';
 import { DefenseTxDrawer } from './components/DefenseTxDrawer';
 import { Header } from './components/Header';
+import { CloseIcon } from './components/Icons';
 import { InputCard } from './components/InputCard';
 import { RiskCard } from './components/RiskCard';
 import { ShareCard } from './components/ShareCard';
+import { TelegramAlertCard } from './components/TelegramAlertCard';
 import type { DefenseActionKind } from './lib/defenseTx';
 import { getCopy } from './lib/i18n';
 import {
@@ -19,7 +21,11 @@ import {
 } from './lib/markets';
 import { analyzePosition } from './lib/math';
 import {
-  parseStateFromSearch,
+  formatDeepLinkStripText,
+  resolveInitialStateFromSearch,
+  type TelegramDeepLinkState,
+} from './lib/telegramAlert';
+import {
   serializeStateToSearch,
   type AppState,
   type AspectRatio,
@@ -27,11 +33,16 @@ import {
 } from './lib/urlState';
 
 export function App() {
-  const [state, setState] = useState<AppState>(() =>
-    typeof window !== 'undefined'
-      ? parseStateFromSearch(window.location.search)
-      : parseStateFromSearch(''),
+  const initialResolution = useMemo(
+    () =>
+      resolveInitialStateFromSearch(
+        typeof window !== 'undefined' ? window.location.search : '',
+      ),
+    [],
   );
+  const [state, setState] = useState<AppState>(() => initialResolution.appState);
+  const [deepLink] = useState<TelegramDeepLinkState>(() => initialResolution.deepLink);
+  const [stripDismissed, setStripDismissed] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [selectedAction, setSelectedAction] = useState<DefenseActionKind>('repay');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -224,6 +235,31 @@ export function App() {
       <Header lang={state.lang} copy={copy} onLangChange={handleLangChange} />
 
       <main className="mx-auto w-full max-w-[1040px] flex-1 px-4 py-5 sm:px-6 sm:py-8">
+        {deepLink.status !== 'none' && !stripDismissed && (
+          <div
+            id="tg-deeplink-strip"
+            role="status"
+            className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[#DCE1E7] bg-[#EAECEF] px-3.5 py-2.5 text-[13px] font-medium text-[#191F28]"
+          >
+            <p className="min-w-0 break-keep leading-snug tabular-nums">
+              {formatDeepLinkStripText({
+                deepLink,
+                currentHf: analysis.hf,
+                lang: state.lang,
+              })}
+            </p>
+            <button
+              type="button"
+              id="tg-deeplink-close"
+              aria-label={copy.tgDismissStripLabel}
+              onClick={() => setStripDismissed(true)}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#6B7684] transition-colors hover:bg-[#DCE1E7] hover:text-[#191F28]"
+            >
+              <CloseIcon className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="mb-5 sm:mb-6">
           <p className="text-[15px] leading-snug text-[#6B7684]">{copy.subtitle}</p>
         </div>
@@ -266,6 +302,14 @@ export function App() {
               onRatioChange={handleRatioChange}
               onDownloadPng={handleDownloadPng}
               onCopyLink={handleCopyLink}
+            />
+            <TelegramAlertCard
+              market={market}
+              collateralUsd={state.collateralUsd}
+              debtUsd={state.debtUsd}
+              analysis={analysis}
+              lang={state.lang}
+              copy={copy}
             />
           </div>
         </div>

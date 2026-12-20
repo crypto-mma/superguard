@@ -11,6 +11,8 @@ pub mod hysteresis;
 pub mod keeper;
 pub mod math;
 pub mod rpc;
+pub mod telegram_alert;
+pub mod telegram_format;
 
 pub use config::{
     ChainId, KeeperConfig, MarketMode, ProtocolKind, TierThresholds, BASE_CBBTC,

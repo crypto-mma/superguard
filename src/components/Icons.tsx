@@ -183,3 +183,39 @@ export function InfoIcon(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+export function BellIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M15.25 13.75H4.75c.9-.95 1.5-2.1 1.5-4.5a3.75 3.75 0 0 1 7.5 0c0 2.4.6 3.55 1.5 4.5Z" />
+      <path d="M8.5 16.25a1.65 1.65 0 0 0 3 0" />
+    </svg>
+  );
+}
+
+export function PaperPlaneIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.65}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M16.75 3.5 9.25 11" />
+      <path d="M16.75 3.5 12 16.5l-2.75-5.5-5.5-2.75L16.75 3.5Z" />
+    </svg>
+  );
+}

@@ -141,6 +141,21 @@ export interface CopySet {
     maxLtvText: string | null,
     penaltyText: string,
   ) => string;
+  tgCardTitle: string;
+  tgCardDesc: string;
+  tgPreviewBadge: string;
+  tgAddressLabel: string;
+  tgAddressPlaceholder: string;
+  tgAddressInvalidError: string;
+  tgThresholdLabel: string;
+  tgAlreadyBelowLabel: string;
+  tgPreviewHeaderMeta: string;
+  tgPreviewCaption: string;
+  tgCopyCommandBtn: string;
+  tgCopiedBtn: string;
+  tgOpenBotLink: (handle: string) => string;
+  tgCardFooter: string;
+  tgDismissStripLabel: string;
 }
 
 const EN_COPY: CopySet = {
@@ -326,6 +341,21 @@ const EN_COPY: CopySet = {
     maxLtvText
       ? `Market parameters (Snapshot 2026-12-18 KST): Max LTV ${maxLtvText}, ${thresholdLabel} ${ltPct}, Liquidation penalty ${penaltyText}.`
       : `Market parameters (Snapshot 2026-12-18 KST): ${thresholdLabel} ${ltPct}, Liquidation incentive (LIF) ${penaltyText}.`,
+  tgCardTitle: 'Free Telegram alert when HF drops',
+  tgCardDesc: 'We watch this position read-only and message you. No wallet connection, no signing.',
+  tgPreviewBadge: 'Preview',
+  tgAddressLabel: 'Public address',
+  tgAddressPlaceholder: '0x\u2026 (public address)',
+  tgAddressInvalidError: "That doesn't look like a 0x address (42 characters).",
+  tgThresholdLabel: 'Alert threshold',
+  tgAlreadyBelowLabel: 'Already below',
+  tgPreviewHeaderMeta: 'Telegram \u00B7 SuperGuard \u00B7 now',
+  tgPreviewCaption: 'The alert bot is not live yet. This is what an alert will look like.',
+  tgCopyCommandBtn: 'Copy /watch command',
+  tgCopiedBtn: 'Copied',
+  tgOpenBotLink: (handle) => `Open @${handle} \u203A`,
+  tgCardFooter: 'Checks every 15s to 5 min based on HF. Stop anytime with /stop. Not financial advice.',
+  tgDismissStripLabel: 'Dismiss alert notice',
 };
 
 const KO_COPY: CopySet = {
@@ -512,6 +542,21 @@ const KO_COPY: CopySet = {
     maxLtvText
       ? `마켓 파라미터 (스냅샷 2026-12-18 KST): Max LTV ${maxLtvText}, ${thresholdLabel} ${ltPct}, 청산 페널티 ${penaltyText}.`
       : `마켓 파라미터 (스냅샷 2026-12-18 KST): ${thresholdLabel} ${ltPct}, 청산 인센티브(LIF) ${penaltyText}.`,
+  tgCardTitle: 'HF가 내려가면 텔레그램으로 알려 드려요',
+  tgCardDesc: '이 포지션을 읽기만 하고 알림만 보내요. 지갑 연결도 서명도 없어요.',
+  tgPreviewBadge: '미리보기',
+  tgAddressLabel: '공개 지갑 주소',
+  tgAddressPlaceholder: '0x\u2026 (공개 지갑 주소)',
+  tgAddressInvalidError: '0x로 시작하는 42자 주소가 아니에요.',
+  tgThresholdLabel: '알림 기준',
+  tgAlreadyBelowLabel: '이미 기준 아래',
+  tgPreviewHeaderMeta: 'Telegram \u00B7 SuperGuard \u00B7 방금',
+  tgPreviewCaption: '경보 봇은 아직 열리지 않았어요. 경보는 이렇게 와요.',
+  tgCopyCommandBtn: '/watch 명령어 복사',
+  tgCopiedBtn: '복사됨',
+  tgOpenBotLink: (handle) => `@${handle} 열기 \u203A`,
+  tgCardFooter: 'HF에 따라 15초~5분 간격으로 확인해요. /stop으로 언제든 중지할 수 있어요. 투자 조언 아님.',
+  tgDismissStripLabel: '경보 안내 닫기',
 };
 
 export function getCopy(lang: Lang): CopySet {
