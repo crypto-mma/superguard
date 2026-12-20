@@ -77,6 +77,36 @@ impl AlertThresholds {
         }
     }
 
+    /// Derive thresholds honoring an optional user-specified `/watch ... hf<threshold>` level
+    /// while preserving hysteresis deadbands and monotonic tier ordering.
+    pub fn with_custom_watch_threshold(self, custom_watch_hf: f64) -> Self {
+        if !custom_watch_hf.is_finite() || !(1.01..=5.00).contains(&custom_watch_hf) {
+            return self;
+        }
+        let watch_band = (self.watch_recover - self.watch_enter).max(0.03);
+        let watch_enter = custom_watch_hf;
+        let watch_recover = watch_enter + watch_band;
+        let urgent_enter = self.urgent_enter.min(watch_enter);
+        let urgent_recover = self.urgent_recover.min(watch_recover);
+        let critical_enter = self.critical_enter.min(urgent_enter);
+        let critical_recover = self.critical_recover.min(urgent_recover);
+        let near_watch_hf = if watch_enter > self.watch_enter {
+            self.near_watch_hf.max(watch_enter + 0.15)
+        } else {
+            self.near_watch_hf
+        };
+        Self {
+            watch_enter,
+            watch_recover,
+            urgent_enter,
+            urgent_recover,
+            critical_enter,
+            critical_recover,
+            rapid_drop_delta: self.rapid_drop_delta,
+            near_watch_hf,
+        }
+    }
+
     pub const fn enter_threshold(self, tier: AlertTier) -> f64 {
         match tier {
             AlertTier::Safe => f64::INFINITY,
@@ -376,6 +406,17 @@ impl PositionAlertState {
         sample: &AlertPollSample,
         config: &TelegramAlertConfig,
     ) -> AlertDecision {
+        let thresholds = AlertThresholds::for_profile(self.profile);
+        self.evaluate_poll_with_thresholds(sample, config, thresholds)
+    }
+
+    /// Evaluate a read-only poll sample with explicit thresholds (for custom `/watch` levels).
+    pub fn evaluate_poll_with_thresholds(
+        &mut self,
+        sample: &AlertPollSample,
+        config: &TelegramAlertConfig,
+        thresholds: AlertThresholds,
+    ) -> AlertDecision {
         // Fail-Closed Guard #1: zero/NaN/infinite/sentinel metrics.
         if !sample.debt_usd.is_finite() || sample.debt_usd <= 0.0 {
             return AlertDecision::BlockedInvalidMetrics {
@@ -449,7 +490,6 @@ impl PositionAlertState {
         self.last_oracle_sample = Some((sample.oracle_price, sample.now_ts));
         self.prune_daily_window(sample.now_ts, config.daily_cap_window_sec);
 
-        let thresholds = AlertThresholds::for_profile(self.profile);
         let raw_tier = thresholds.classify_raw_tier(sample.hf);
         let next_poll_sec = recommended_poll_interval_sec(sample.hf, self.profile);
 
@@ -737,5 +777,47 @@ impl PositionAlertState {
             .iter()
             .filter(|&&ts| now_ts.saturating_sub(ts) < window_sec)
             .count()
+    }
+}
+
+/// Reusable 4-state hysteresis + 4 Fail-Closed guard evaluation engine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TelegramAlertEngine {
+    config: TelegramAlertConfig,
+}
+
+impl Default for TelegramAlertEngine {
+    fn default() -> Self {
+        Self::new(TelegramAlertConfig::default())
+    }
+}
+
+impl TelegramAlertEngine {
+    pub fn new(config: TelegramAlertConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> &TelegramAlertConfig {
+        &self.config
+    }
+
+    /// Evaluate a poll sample using the position's profile thresholds and optional custom threshold.
+    pub fn evaluate(
+        &self,
+        state: &mut PositionAlertState,
+        sample: &AlertPollSample,
+        custom_threshold_hf: Option<f64>,
+    ) -> AlertDecision {
+        let base = AlertThresholds::for_profile(state.profile);
+        let thresholds = match custom_threshold_hf {
+            Some(custom) => base.with_custom_watch_threshold(custom),
+            None => base,
+        };
+        state.evaluate_poll_with_thresholds(sample, &self.config, thresholds)
+    }
+
+    /// Record an RPC failure (Fail-Closed Guard #4: preserves state, emits zero alerts).
+    pub fn record_rpc_failure(&self, state: &mut PositionAlertState) -> AlertDecision {
+        state.record_rpc_failure()
     }
 }

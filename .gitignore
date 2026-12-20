@@ -5,6 +5,9 @@ target/
 .DS_Store
 *.local
 .env
+.env*
 .env.*
+superguard-tg-state.json
+.superguard-tg-state.json.tmp.*
 coverage/
 *.tsbuildinfo

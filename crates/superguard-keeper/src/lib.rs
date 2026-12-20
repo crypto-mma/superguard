@@ -13,6 +13,7 @@ pub mod math;
 pub mod rpc;
 pub mod telegram_alert;
 pub mod telegram_format;
+pub mod telegram_runner;
 
 pub use config::{
     ChainId, KeeperConfig, MarketMode, ProtocolKind, TierThresholds, BASE_CBBTC,
@@ -41,7 +42,9 @@ pub use keeper::{
     PositionSnapshot, ProtocolCallContext,
 };
 pub use rpc::{
-    verify_live_canonical_addresses, MorphoMarketCheck, MorphoMarketSnapshot,
-    MorphoPositionSnapshot, OnChainAddressReport, ReadOnlyRpcClient, RpcError,
-    TydroAccountSnapshot, TydroReserveCheck,
+    compute_morpho_position_read, compute_tydro_position_read, find_morpho_market_spec,
+    verify_live_canonical_addresses, MorphoMarketCheck, MorphoMarketSnapshot, MorphoMarketSpec,
+    MorphoPositionSnapshot, OnChainAddressReport, OnChainPositionRead, ReadOnlyRpcClient,
+    RpcError, TydroAccountSnapshot, TydroReserveCheck, BASE_MORPHO_MARKET_SPECS,
 };
+pub use telegram_alert::TelegramAlertEngine;

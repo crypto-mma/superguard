@@ -1,6 +1,6 @@
 use alloy::primitives::{Address, Bytes, FixedBytes, U256};
 use alloy::providers::{Provider, ProviderBuilder};
-use alloy::rpc::types::TransactionRequest;
+use alloy::rpc::types::{BlockNumberOrTag, TransactionRequest};
 use alloy::sol;
 use alloy::sol_types::SolCall;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,15 @@ use crate::erc8021::MorphoMarketParams;
 sol! {
     interface IPoolAddressesProviderView {
         function getPool() external view returns (address);
+        function getPriceOracle() external view returns (address);
+    }
+
+    interface IAaveOracleView {
+        function getAssetPrice(address asset) external view returns (uint256);
+    }
+
+    interface IMorphoOracleView {
+        function price() external view returns (uint256);
     }
 
     interface ITydroPoolView {
@@ -122,6 +131,171 @@ pub struct MorphoMarketCheck {
     pub active: bool,
 }
 
+/// Static Base Morpho Blue market parameters needed for read-only position & HF calculation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphoMarketSpec {
+    pub slug: &'static str,
+    pub loan_token: Address,
+    pub collateral_token: Address,
+    pub oracle: Address,
+    pub irm: Address,
+    pub lltv_wad: u128,
+    pub lltv_fraction: f64,
+    pub loan_decimals: i32,
+    pub collateral_decimals: i32,
+    pub loan_is_usd: bool,
+}
+
+impl MorphoMarketSpec {
+    pub fn market_id(&self) -> FixedBytes<32> {
+        MorphoMarketParams {
+            loan_token: self.loan_token,
+            collateral_token: self.collateral_token,
+            oracle: self.oracle,
+            irm: self.irm,
+            lltv: U256::from(self.lltv_wad),
+        }
+        .market_id()
+    }
+}
+
+pub const BASE_MORPHO_MARKET_SPECS: [MorphoMarketSpec; 3] = [
+    MorphoMarketSpec {
+        slug: "morpho-cbbtc-usdc",
+        loan_token: BASE_USDC,
+        collateral_token: BASE_CBBTC,
+        oracle: BASE_MORPHO_ORACLE_CBBTC_USDC,
+        irm: BASE_MORPHO_ADAPTIVE_IRM,
+        lltv_wad: 860_000_000_000_000_000,
+        lltv_fraction: 0.86,
+        loan_decimals: 6,
+        collateral_decimals: 8,
+        loan_is_usd: true,
+    },
+    MorphoMarketSpec {
+        slug: "morpho-weth-usdc",
+        loan_token: BASE_USDC,
+        collateral_token: BASE_WETH,
+        oracle: BASE_MORPHO_ORACLE_WETH_USDC,
+        irm: BASE_MORPHO_ADAPTIVE_IRM,
+        lltv_wad: 860_000_000_000_000_000,
+        lltv_fraction: 0.86,
+        loan_decimals: 6,
+        collateral_decimals: 18,
+        loan_is_usd: true,
+    },
+    MorphoMarketSpec {
+        slug: "morpho-cbbtc-weth",
+        loan_token: BASE_WETH,
+        collateral_token: BASE_CBBTC,
+        oracle: BASE_MORPHO_ORACLE_CBBTC_WETH,
+        irm: BASE_MORPHO_ADAPTIVE_IRM,
+        lltv_wad: 915_000_000_000_000_000,
+        lltv_fraction: 0.915,
+        loan_decimals: 18,
+        collateral_decimals: 8,
+        loan_is_usd: false,
+    },
+];
+
+pub fn find_morpho_market_spec(slug: &str) -> Option<&'static MorphoMarketSpec> {
+    let lower = slug.trim().to_ascii_lowercase();
+    BASE_MORPHO_MARKET_SPECS.iter().find(|s| s.slug == lower)
+}
+
+/// Normalized read-only on-chain position snapshot across Ink Tydro and Base Morpho Blue.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OnChainPositionRead {
+    pub has_active_debt: bool,
+    pub health_factor: f64,
+    pub collateral_usd: f64,
+    pub debt_usd: f64,
+    pub oracle_price: f64,
+    pub block_number: u64,
+    pub block_timestamp: u64,
+}
+
+/// Pure Morpho Blue position + market + oracle metric computation (zero network).
+///
+/// Uses Morpho Blue's `SharesMathLib` virtual offsets (`VIRTUAL_SHARES = 1e6`, `VIRTUAL_ASSETS = 1`)
+/// and oracle `price()` scaling (`10^(36 + loanDecimals - collateralDecimals)`).
+pub fn compute_morpho_position_read(
+    position: &MorphoPositionSnapshot,
+    market: &MorphoMarketSnapshot,
+    oracle_price_raw: U256,
+    loan_usd_price: f64,
+    spec: &MorphoMarketSpec,
+    block_number: u64,
+    block_timestamp: u64,
+) -> OnChainPositionRead {
+    let oracle_scale_exp = 36 + spec.loan_decimals - spec.collateral_decimals;
+    let oracle_price_in_loan = u256_to_f64_scaled(oracle_price_raw, 10_f64.powi(oracle_scale_exp));
+    let safe_loan_usd = if loan_usd_price.is_finite() && loan_usd_price > 0.0 {
+        loan_usd_price
+    } else {
+        1.0
+    };
+    let oracle_price_usd = oracle_price_in_loan * safe_loan_usd;
+
+    let borrow_assets_raw = if position.borrow_shares == 0 {
+        U256::ZERO
+    } else {
+        let num = U256::from(position.borrow_shares)
+            .saturating_mul(U256::from(market.total_borrow_assets) + U256::from(1u64));
+        let denom = U256::from(market.total_borrow_shares) + U256::from(1_000_000u64);
+        (num + denom - U256::from(1u64)) / denom
+    };
+
+    let loan_scale = 10_f64.powi(spec.loan_decimals);
+    let coll_scale = 10_f64.powi(spec.collateral_decimals);
+    let debt_in_loan = u256_to_f64_scaled(borrow_assets_raw, loan_scale);
+    let collateral_tokens = (position.collateral as f64) / coll_scale;
+    let collateral_in_loan = collateral_tokens * oracle_price_in_loan;
+
+    let collateral_usd = collateral_in_loan * safe_loan_usd;
+    let debt_usd = debt_in_loan * safe_loan_usd;
+    let has_active_debt = position.borrow_shares > 0 && debt_in_loan > 0.0;
+    let health_factor = if !has_active_debt {
+        f64::INFINITY
+    } else {
+        (collateral_in_loan * spec.lltv_fraction) / debt_in_loan
+    };
+
+    OnChainPositionRead {
+        has_active_debt,
+        health_factor,
+        collateral_usd,
+        debt_usd,
+        oracle_price: oracle_price_usd,
+        block_number,
+        block_timestamp,
+    }
+}
+
+/// Convert an Ink Tydro `TydroAccountSnapshot` + oracle price + block header into `OnChainPositionRead`.
+pub fn compute_tydro_position_read(
+    account: &TydroAccountSnapshot,
+    oracle_price_usd: f64,
+    block_number: u64,
+    block_timestamp: u64,
+) -> OnChainPositionRead {
+    let has_active_debt =
+        account.total_debt_usd.is_finite() && account.total_debt_usd > 0.0 && account.health_factor.is_finite();
+    OnChainPositionRead {
+        has_active_debt,
+        health_factor: if has_active_debt {
+            account.health_factor
+        } else {
+            f64::INFINITY
+        },
+        collateral_usd: account.total_collateral_usd,
+        debt_usd: account.total_debt_usd,
+        oracle_price: oracle_price_usd,
+        block_number,
+        block_timestamp,
+    }
+}
+
 /// On-chain verification report for Ink Tydro and Base Morpho Blue addresses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnChainAddressReport {
@@ -192,13 +366,24 @@ impl ReadOnlyRpcClient {
         Ok(actual)
     }
 
-    /// Fetch latest block number and block timestamp (read-only).
+    /// Fetch latest block number (read-only).
     pub async fn get_latest_block_number(&self) -> Result<u64, RpcError> {
         let provider = ProviderBuilder::new().connect_http(self.parse_url()?);
         provider
             .get_block_number()
             .await
             .map_err(|e| RpcError::Transport(e.to_string()))
+    }
+
+    /// Fetch latest block `(block_number, block_timestamp)` via read-only `eth_getBlockByNumber`.
+    pub async fn get_latest_block_info(&self) -> Result<(u64, u64), RpcError> {
+        let provider = ProviderBuilder::new().connect_http(self.parse_url()?);
+        let block = provider
+            .get_block_by_number(BlockNumberOrTag::Latest)
+            .await
+            .map_err(|e| RpcError::Transport(e.to_string()))?
+            .ok_or_else(|| RpcError::Transport("latest block not returned by RPC".to_string()))?;
+        Ok((block.header.number, block.header.timestamp))
     }
 
     /// Fetch deployed bytecode length via `eth_getCode`.
@@ -241,6 +426,106 @@ impl ReadOnlyRpcClient {
         let decoded = IPoolAddressesProviderView::getPoolCall::abi_decode_returns(&raw)
             .map_err(|e| RpcError::AbiDecode(e.to_string()))?;
         Ok(decoded)
+    }
+
+    /// Query Ink Tydro `PoolAddressesProvider.getPriceOracle()` via read-only `eth_call`.
+    pub async fn resolve_tydro_price_oracle(
+        &self,
+        addresses_provider: Address,
+    ) -> Result<Address, RpcError> {
+        let calldata = Bytes::from(IPoolAddressesProviderView::getPriceOracleCall {}.abi_encode());
+        let raw = self
+            .dry_run_eth_call(None, addresses_provider, calldata)
+            .await?;
+        let decoded = IPoolAddressesProviderView::getPriceOracleCall::abi_decode_returns(&raw)
+            .map_err(|e| RpcError::AbiDecode(e.to_string()))?;
+        Ok(decoded)
+    }
+
+    /// Query Ink Tydro `AaveOracle.getAssetPrice(asset)` (8 decimals USD) via read-only `eth_call`.
+    pub async fn fetch_tydro_asset_price_usd(
+        &self,
+        oracle: Address,
+        asset: Address,
+    ) -> Result<f64, RpcError> {
+        let calldata = Bytes::from(IAaveOracleView::getAssetPriceCall { asset }.abi_encode());
+        let raw = self.dry_run_eth_call(None, oracle, calldata).await?;
+        let price_raw = IAaveOracleView::getAssetPriceCall::abi_decode_returns(&raw)
+            .map_err(|e| RpcError::AbiDecode(e.to_string()))?;
+        Ok(u256_to_f64_scaled(price_raw, 1e8))
+    }
+
+    /// Query Base Morpho Blue `oracle.price()` via read-only `eth_call`.
+    pub async fn fetch_morpho_oracle_price_raw(&self, oracle: Address) -> Result<U256, RpcError> {
+        let calldata = Bytes::from(IMorphoOracleView::priceCall {}.abi_encode());
+        let raw = self.dry_run_eth_call(None, oracle, calldata).await?;
+        let price_raw = IMorphoOracleView::priceCall::abi_decode_returns(&raw)
+            .map_err(|e| RpcError::AbiDecode(e.to_string()))?;
+        Ok(price_raw)
+    }
+
+    /// Perform a full read-only Ink Tydro position read (`getUserAccountData` + oracle + latest block).
+    pub async fn fetch_ink_tydro_position_read(
+        &self,
+        market_slug: &str,
+        user: Address,
+    ) -> Result<OnChainPositionRead, RpcError> {
+        let (block_number, block_timestamp) = self.get_latest_block_info().await?;
+        let account = self.fetch_tydro_account(INK_TYDRO_POOL, user).await?;
+        let collateral_token = match market_slug.trim().to_ascii_lowercase().as_str() {
+            "tydro-weeth-weth" => INK_WEETH,
+            _ => INK_KBTC,
+        };
+        let oracle_addr = self
+            .resolve_tydro_price_oracle(INK_TYDRO_POOL_ADDRESSES_PROVIDER)
+            .await?;
+        let oracle_price = self
+            .fetch_tydro_asset_price_usd(oracle_addr, collateral_token)
+            .await?;
+        Ok(compute_tydro_position_read(
+            &account,
+            oracle_price,
+            block_number,
+            block_timestamp,
+        ))
+    }
+
+    /// Perform a full read-only Base Morpho Blue position read (`position` + `market` + `oracle.price` + block).
+    pub async fn fetch_base_morpho_position_read(
+        &self,
+        market_slug: &str,
+        user: Address,
+    ) -> Result<OnChainPositionRead, RpcError> {
+        let spec = find_morpho_market_spec(market_slug).ok_or_else(|| {
+            RpcError::AbiDecode(format!("unsupported Base Morpho market slug: {market_slug}"))
+        })?;
+        let market_id = spec.market_id();
+        let (block_number, block_timestamp) = self.get_latest_block_info().await?;
+        let position = self
+            .fetch_morpho_position(BASE_MORPHO_BLUE, market_id, user)
+            .await?;
+        let market = self
+            .fetch_morpho_market(BASE_MORPHO_BLUE, market_id)
+            .await?;
+        let oracle_price_raw = self.fetch_morpho_oracle_price_raw(spec.oracle).await?;
+        let loan_usd_price = if spec.loan_is_usd {
+            1.0
+        } else {
+            let weth_usdc_raw = self
+                .fetch_morpho_oracle_price_raw(BASE_MORPHO_ORACLE_WETH_USDC)
+                .await?;
+            // WETH (18 dec) / USDC (6 dec) -> scale = 10^(36 + 6 - 18) = 10^24
+            u256_to_f64_scaled(weth_usdc_raw, 1e24)
+        };
+        Ok(compute_morpho_position_read(
+            &position,
+            &market,
+            oracle_price_raw,
+            loan_usd_price,
+            spec,
+            block_number,
+            block_timestamp,
+        ))
     }
 
     /// Query Ink Tydro `Pool.getReservesList()` via read-only `eth_call`.

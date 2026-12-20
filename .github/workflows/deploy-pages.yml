@@ -35,6 +35,8 @@ jobs:
         run: npm test
 
       - name: Build
+        env:
+          VITE_SUPERGUARD_TG_BOT: SuperGuardAlertBot
         run: npm run build
 
       - name: Setup Pages

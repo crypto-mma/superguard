@@ -125,6 +125,12 @@ Snapshot date: **2026-12-18 KST**
 - **Dry-run keeper stage**: `crates/superguard-keeper` currently operates in dry-run + read-only RPC mode only. Automated on-chain keeper execution (for example via delegated smart-account permissions or scoped session keys) is intentionally deferred to a future stage.
 - **No custom smart contracts**: SuperGuard deploys zero custom contracts and routes transactions directly to canonical Morpho Blue and Tydro Pool contracts; therefore no custom contract audit applies in Stage 1.
 
+## Telegram HF Alert Bot (`@SuperGuardAlertBot`)
+
+Message `@SuperGuardAlertBot` with `/watch <0x_addr> <ink|base> <market_slug> [hf<threshold>]` to monitor a public Ink Tydro or Base Morpho Blue position (read-only, no wallet connect, no signing, max 5 positions per chat, `/status` to inspect, `/stop` to stop).
+Run the tokenless read-only self-check locally with `cargo run --release --bin tg_alert_bot -- --self-check` (verifies Ink Tydro + Base Morpho Blue public RPC reads, atomic state persistence, and token redaction with zero Telegram API calls).
+To run the live long-polling runner locally, export `TELEGRAM_BOT_TOKEN` in your shell and run `cargo run --release --bin tg_alert_bot` (optional `SUPERGUARD_STATE_PATH`, default `./superguard-tg-state.json`).
+
 ## Development & Verification
 
 ```bash
