@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fmt;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -10,6 +11,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
 use crate::config::{
     ChainId, BASE_MORPHO_BLUE, INK_TYDRO_POOL,
@@ -29,6 +31,8 @@ pub const DEFAULT_STATE_PATH: &str = "./superguard-tg-state.json";
 pub const MAX_POSITIONS_PER_CHAT: usize = 5;
 pub const REDACTED_TOKEN: &str = "[REDACTED]";
 pub const TELEGRAM_LONG_POLL_TIMEOUT_SEC: u64 = 25;
+/// Upper bound for one on-chain position read, so a stalled RPC cannot freeze the bot.
+pub const POSITION_READ_TIMEOUT_SEC: u64 = 30;
 pub const TELEGRAM_API_BASE_URL: &str = "https://api.telegram.org";
 
 /// Errors emitted by the read-only Telegram runner.
@@ -180,6 +184,92 @@ pub fn format_utc_hhmm(unix_ts: u64) -> String {
     let hour = secs_in_day / 3_600;
     let minute = (secs_in_day % 3_600) / 60;
     format!("{hour:02}:{minute:02}")
+}
+
+/// Format Unix timestamp (seconds) as `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn format_utc_timestamp(unix_ts: u64) -> String {
+    // Civil-from-days conversion on a March-based year.
+    let shifted_days = unix_ts / 86_400 + 719_468;
+    let era = shifted_days / 146_097;
+    let day_of_era = shifted_days % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
+    let month = if march_month < 10 { march_month + 3 } else { march_month - 9 };
+    let year = era * 400 + year_of_era + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{}:{:02}Z",
+        format_utc_hhmm(unix_ts),
+        unix_ts % 60
+    )
+}
+
+/// Print one timestamped event line to stdout.
+pub fn log_event(line: &str) {
+    println!("ts={} {line}", format_utc_timestamp(current_unix_ts()));
+}
+
+/// Command-line options of `tg_alert_bot`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CliOptions {
+    pub self_check: bool,
+    pub state_file: Option<PathBuf>,
+}
+
+/// Parse `tg_alert_bot` arguments (without the program name), rejecting anything unknown.
+pub fn parse_cli_options(args: impl IntoIterator<Item = String>) -> Result<CliOptions, String> {
+    let mut options = CliOptions::default();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--self-check" => options.self_check = true,
+            "--state-file" => match args.next() {
+                Some(path) if !path.is_empty() && !path.starts_with("--") => {
+                    options.state_file = Some(PathBuf::from(path));
+                }
+                _ => return Err("--state-file needs a path".to_string()),
+            },
+            _ => {
+                return Err(format!(
+                    "unknown option '{arg}' (supported: --self-check, --state-file <path>)"
+                ))
+            }
+        }
+    }
+    Ok(options)
+}
+
+/// Why the live bot stopped running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// The monitor task returned or panicked, so no alert could be sent any more.
+    MonitorStopped { panicked: bool },
+    UpdatesStopped,
+    ShutdownSignal,
+}
+
+impl StopReason {
+    pub const fn exit_code(self) -> i32 {
+        match self {
+            Self::ShutdownSignal => 0,
+            Self::MonitorStopped { .. } | Self::UpdatesStopped => 1,
+        }
+    }
+}
+
+/// Run until the monitor task ends, the update loop ends, or a shutdown signal arrives.
+pub async fn run_until_stopped(
+    monitor: JoinHandle<()>,
+    updates: impl Future<Output = ()>,
+    shutdown: impl Future<Output = ()>,
+) -> StopReason {
+    tokio::select! {
+        result = monitor => StopReason::MonitorStopped { panicked: result.is_err() },
+        () = updates => StopReason::UpdatesStopped,
+        () = shutdown => StopReason::ShutdownSignal,
+    }
 }
 
 /// Current Unix wall-clock timestamp in seconds.
@@ -483,6 +573,12 @@ pub fn save_state_atomic(path: &Path, state: &PersistedState) -> Result<(), Runn
     Ok(())
 }
 
+fn save_state_or_log(path: &Path, state: &PersistedState, logs: &mut Vec<String>) {
+    if let Err(err) = save_state_atomic(path, state) {
+        logs.push(format!("event=state_save_error detail={err}"));
+    }
+}
+
 /// Load persisted state from disk, returning empty default state if the file does not exist yet.
 pub fn load_state(path: &Path) -> Result<PersistedState, RunnerError> {
     if !path.exists() {
@@ -505,6 +601,7 @@ pub fn format_help_message(lang: AlertLang) -> String {
             "/watch 0xAb1234567890abcdef1234567890abcdef129F3c ink tydro-kbtc-usdc hf<1.15\n",
             "/watch 0xAb1234567890abcdef1234567890abcdef129F3c base morpho-cbbtc-usdc hf<1.15\n\n",
             "Commands: /watch, /status, /stop, /help\n",
+            "Free test service on one computer. Alerts can be late or missed, so do not rely on it as your only protection.\n",
             "No wallet connect. No signing. Stop anytime with /stop."
         )
         .to_string(),
@@ -515,6 +612,7 @@ pub fn format_help_message(lang: AlertLang) -> String {
             "/watch 0xAb1234567890abcdef1234567890abcdef129F3c ink tydro-kbtc-usdc hf<1.15\n",
             "/watch 0xAb1234567890abcdef1234567890abcdef129F3c base morpho-cbbtc-usdc hf<1.15\n\n",
             "명령어: /watch, /status, /stop, /help\n",
+            "컴퓨터 한 대로 운영하는 무료 시험 서비스예요. 알림이 늦거나 오지 않을 수 있으니 이 알림에만 의지하지 마세요.\n",
             "지갑 연결 없음. 서명 없음. 언제든 /stop으로 중지할 수 있어요."
         )
         .to_string(),
@@ -788,18 +886,23 @@ impl PositionReader for LiveRpcPositionReader {
         market_slug: &str,
         user: Address,
     ) -> Result<OnChainPositionRead, RpcError> {
-        match chain {
-            ChainId::Ink => {
-                self.ink_client
-                    .fetch_ink_tydro_position_read(market_slug, user)
-                    .await
+        let read = async {
+            match chain {
+                ChainId::Ink => {
+                    self.ink_client
+                        .fetch_ink_tydro_position_read(market_slug, user)
+                        .await
+                }
+                ChainId::Base => {
+                    self.base_client
+                        .fetch_base_morpho_position_read(market_slug, user)
+                        .await
+                }
             }
-            ChainId::Base => {
-                self.base_client
-                    .fetch_base_morpho_position_read(market_slug, user)
-                    .await
-            }
-        }
+        };
+        tokio::time::timeout(Duration::from_secs(POSITION_READ_TIMEOUT_SEC), read)
+            .await
+            .unwrap_or_else(|_| Err(RpcError::Transport("position read timed out".to_string())))
     }
 }
 
@@ -1167,6 +1270,8 @@ struct DuePollTarget {
 /// Feeds every sample through `TelegramAlertEngine::evaluate` so all 4 Fail-Closed guards,
 /// 4-state hysteresis, `SilentStepDown`, cooldowns, rapid-drop exception, recovery, and 12/24h
 /// cap apply identically. Sends Telegram messages ONLY on `SendAlert` or `SendRecovery`.
+/// The engine state that marks a message as delivered is stored only after Telegram accepts it,
+/// so a failed send is evaluated again on the position's next poll.
 pub async fn poll_due_positions_once(
     state_lock: &Arc<Mutex<PersistedState>>,
     state_path: &Path,
@@ -1204,13 +1309,19 @@ pub async fn poll_due_positions_once(
             .read_position(target.chain, &target.market_slug, user_addr)
             .await;
 
-        enum OutboundAction {
+        enum OutboundMessage {
             Alert(TelegramSendMessagePayload),
             Recovery(i64, String),
-            None,
         }
 
-        let (outbound, log_entry) = {
+        struct PendingDelivery {
+            message: OutboundMessage,
+            delivered_alert_state: PositionAlertState,
+            event: &'static str,
+            detail: String,
+        }
+
+        let (outbound, log_entry): (Option<PendingDelivery>, Option<String>) = {
             let mut state = state_lock.lock().await;
             let Some(pos_idx) = state.positions.iter().position(|p| {
                 p.matches_key(
@@ -1234,7 +1345,7 @@ pub async fn poll_due_positions_once(
                     if decision.is_blocked_false_alert() {
                         state.false_alerts_blocked = state.false_alerts_blocked.saturating_add(1);
                     }
-                    let _ = save_state_atomic(state_path, &state);
+                    save_state_or_log(state_path, &state, &mut logs);
                     let log = state.format_privacy_kpi_log(
                         "poll_rpc_error",
                         Some(&target.wallet_hash),
@@ -1244,7 +1355,7 @@ pub async fn poll_due_positions_once(
                             state.positions[pos_idx].alert_state.consecutive_rpc_failures
                         ),
                     );
-                    (OutboundAction::None, Some(log))
+                    (None, Some(log))
                 }
                 Ok(snap) => {
                     // Handle zero active debt cleanly:
@@ -1275,7 +1386,7 @@ pub async fn poll_due_positions_once(
                                     now_ts,
                                 );
                             }
-                            let _ = save_state_atomic(state_path, &state);
+                            save_state_or_log(state_path, &state, &mut logs);
                             if was_active {
                                 let log = state.format_privacy_kpi_log(
                                     "position_repaid",
@@ -1300,8 +1411,9 @@ pub async fn poll_due_positions_once(
                     };
 
                     let custom_threshold = state.positions[pos_idx].custom_threshold_hf;
+                    let mut next_alert_state = state.positions[pos_idx].alert_state.clone();
                     let decision = engine.evaluate(
-                        &mut state.positions[pos_idx].alert_state,
+                        &mut next_alert_state,
                         &sample,
                         custom_threshold,
                     );
@@ -1334,8 +1446,9 @@ pub async fn poll_due_positions_once(
                     state.positions[pos_idx].next_poll_due_ts =
                         now_ts.saturating_add(next_poll_sec);
 
-                    let mut action = OutboundAction::None;
-                    let mut log_event: Option<(&str, String)> = None;
+                    let mut outbound_message: Option<(OutboundMessage, &'static str, String)> =
+                        None;
+                    let mut blocked_detail: Option<String> = None;
 
                     match &decision {
                         AlertDecision::SendAlert {
@@ -1363,9 +1476,8 @@ pub async fn poll_due_positions_once(
                                 },
                                 target.lang,
                             ) {
-                                state.alerts_sent = state.alerts_sent.saturating_add(1);
-                                action = OutboundAction::Alert(payload);
-                                log_event = Some((
+                                outbound_message = Some((
+                                    OutboundMessage::Alert(payload),
                                     "alert_sent",
                                     format!(
                                         "market={} tier={tier:?} hf={current_hf:.2} next_poll={next_poll_sec}s",
@@ -1385,9 +1497,8 @@ pub async fn poll_due_positions_once(
                                 *reset_level,
                                 target.lang,
                             ) {
-                                state.alerts_sent = state.alerts_sent.saturating_add(1);
-                                action = OutboundAction::Recovery(target.chat_id, text);
-                                log_event = Some((
+                                outbound_message = Some((
+                                    OutboundMessage::Recovery(target.chat_id, text),
                                     "recovery_sent",
                                     format!(
                                         "market={} hf={current_hf:.2} reset={reset_level:.2}",
@@ -1399,46 +1510,79 @@ pub async fn poll_due_positions_once(
                         _ if decision.is_blocked_false_alert() => {
                             state.false_alerts_blocked =
                                 state.false_alerts_blocked.saturating_add(1);
-                            log_event = Some((
-                                "false_alert_blocked",
-                                format!("market={} decision={decision:?}", target.market_slug),
+                            blocked_detail = Some(format!(
+                                "market={} decision={decision:?}",
+                                target.market_slug
                             ));
                         }
                         _ => {}
                     }
 
-                    let _ = save_state_atomic(state_path, &state);
-                    let log = log_event.map(|(ev, detail)| {
-                        state.format_privacy_kpi_log(ev, Some(&target.wallet_hash), &detail)
+                    let outbound = match outbound_message {
+                        Some((message, event, detail)) => Some(PendingDelivery {
+                            message,
+                            delivered_alert_state: next_alert_state,
+                            event,
+                            detail,
+                        }),
+                        None => {
+                            state.positions[pos_idx].alert_state = next_alert_state;
+                            None
+                        }
+                    };
+
+                    save_state_or_log(state_path, &state, &mut logs);
+                    let log = blocked_detail.map(|detail| {
+                        state.format_privacy_kpi_log(
+                            "false_alert_blocked",
+                            Some(&target.wallet_hash),
+                            &detail,
+                        )
                     });
-                    (action, log)
+                    (outbound, log)
                 }
             }
         };
 
-        match outbound {
-            OutboundAction::Alert(payload) => {
-                if let Err(err) = sender.send_html_alert(&payload).await {
-                    logs.push(format!(
-                        "event=telegram_send_error wallet_id={} detail={err}",
-                        target.wallet_hash
-                    ));
-                }
-            }
-            OutboundAction::Recovery(chat_id, text) => {
-                if let Err(err) = sender.send_plain_message(chat_id, &text).await {
-                    logs.push(format!(
-                        "event=telegram_send_error wallet_id={} detail={err}",
-                        target.wallet_hash
-                    ));
-                }
-            }
-            OutboundAction::None => {}
-        }
-
         if let Some(line) = log_entry {
             logs.push(line);
         }
+
+        let Some(delivery) = outbound else {
+            continue;
+        };
+        let send_result = match &delivery.message {
+            OutboundMessage::Alert(payload) => sender.send_html_alert(payload).await,
+            OutboundMessage::Recovery(chat_id, text) => {
+                sender.send_plain_message(*chat_id, text).await
+            }
+        };
+        if let Err(err) = send_result {
+            logs.push(format!(
+                "event=telegram_send_error wallet_id={} retry=next_poll detail={err}",
+                target.wallet_hash
+            ));
+            continue;
+        }
+
+        let mut state = state_lock.lock().await;
+        state.alerts_sent = state.alerts_sent.saturating_add(1);
+        if let Some(pos) = state.positions.iter_mut().find(|p| {
+            p.matches_key(
+                target.chat_id,
+                &target.wallet_address,
+                target.chain,
+                &target.market_slug,
+            )
+        }) {
+            pos.alert_state = delivery.delivered_alert_state;
+        }
+        save_state_or_log(state_path, &state, &mut logs);
+        logs.push(state.format_privacy_kpi_log(
+            delivery.event,
+            Some(&target.wallet_hash),
+            &delivery.detail,
+        ));
     }
 
     logs

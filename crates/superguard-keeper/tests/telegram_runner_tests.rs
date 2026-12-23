@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use alloy::primitives::{Address, U256};
@@ -19,11 +20,12 @@ use superguard_keeper::telegram_format::{
 };
 use superguard_keeper::telegram_runner::{
     detect_lang, format_cap_reached_reply, format_help_message, format_rpc_unavailable_reply,
-    format_status_reply, format_stop_reply, format_utc_hhmm, format_watch_error_reply,
-    format_watch_no_debt_confirmation, handle_incoming_message, load_state,
-    poll_due_positions_once, redact_secret, sanitize_telegram_error, save_state_atomic,
-    PersistedState, PositionReader, SecretToken, TelegramChat, TelegramMessage, TelegramSender,
-    TelegramUser, UpsertWatchOutcome, MAX_POSITIONS_PER_CHAT,
+    format_status_reply, format_stop_reply, format_utc_hhmm, format_utc_timestamp,
+    format_watch_error_reply, format_watch_no_debt_confirmation, handle_incoming_message,
+    load_state, poll_due_positions_once, redact_secret, run_until_stopped,
+    sanitize_telegram_error, save_state_atomic, PersistedState, PositionReader, SecretToken,
+    StopReason, TelegramChat, TelegramMessage, TelegramSender, TelegramUser, UpsertWatchOutcome,
+    MAX_POSITIONS_PER_CHAT,
 };
 use superguard_keeper::ChainId;
 
@@ -103,11 +105,22 @@ impl PositionReader for ScriptedReader {
 struct RecordingSender {
     plain_messages: Mutex<Vec<(i64, String)>>,
     html_alerts: Mutex<Vec<TelegramSendMessagePayload>>,
+    offline: AtomicBool,
+}
+
+impl RecordingSender {
+    fn check_online(&self) -> Result<(), String> {
+        if self.offline.load(Ordering::SeqCst) {
+            return Err("Telegram unreachable".to_string());
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
 impl TelegramSender for RecordingSender {
     async fn send_plain_message(&self, chat_id: i64, text: &str) -> Result<(), String> {
+        self.check_online()?;
         self.plain_messages
             .lock()
             .await
@@ -116,6 +129,7 @@ impl TelegramSender for RecordingSender {
     }
 
     async fn send_html_alert(&self, payload: &TelegramSendMessagePayload) -> Result<(), String> {
+        self.check_online()?;
         self.html_alerts.lock().await.push(payload.clone());
         Ok(())
     }
@@ -884,4 +898,78 @@ fn test_custom_threshold_higher_than_default_switches_to_60s_poll_cadence() {
         recommended_poll_interval_sec_with_custom(1.45, AlertProfile::EModeHighLltv, Some(1.30)),
         300
     );
+}
+
+#[tokio::test]
+async fn test_failed_send_is_not_counted_and_is_retried_on_next_poll() {
+    let path = temp_state_path("send-retry");
+    let _ = std::fs::remove_file(&path);
+    let state = Arc::new(Mutex::new(PersistedState::default()));
+    let sender = RecordingSender::default();
+    let engine = TelegramAlertEngine::default();
+
+    handle_incoming_message(
+        &make_msg(900, Some("en"), &format!("/watch {WALLET_1} base morpho-cbbtc-usdc")),
+        &state,
+        &path,
+        &ScriptedReader::fixed(active_read(1.60, 1_000, 30_000, 95_000.0)),
+        &sender,
+        30_000,
+    )
+    .await
+    .expect("watch");
+
+    // (now, HF, Telegram offline?, alerts_sent afterwards)
+    let steps = [
+        (30_300, 1.05, true, 0),  // Critical alert, send fails
+        (30_315, 1.05, false, 1), // same alert goes out on the next poll
+        (30_330, 1.05, false, 1), // delivered now, so the cooldown applies
+        (30_400, 1.40, false, 1), // recovery 1/2
+        (30_460, 1.40, true, 1),  // recovery message, send fails
+        (30_520, 1.40, false, 2), // recovery message goes out on the next poll
+    ];
+    for (block, (now_ts, hf, offline, expected_sent)) in (2_000..).zip(steps) {
+        sender.offline.store(offline, Ordering::SeqCst);
+        let reader = ScriptedReader::fixed(active_read(hf, block, now_ts, 90_000.0));
+        let logs = poll_due_positions_once(&state, &path, &engine, &reader, &sender, now_ts).await;
+
+        assert_eq!(state.lock().await.alerts_sent, expected_sent, "at {now_ts}");
+        let saved = load_state(&path).expect("load saved state");
+        assert_eq!(saved.alerts_sent, expected_sent, "saved state at {now_ts}");
+        let logged_error = logs.iter().any(|l| l.contains("event=telegram_send_error"));
+        let logged_sent = logs.iter().any(|l| l.contains("_sent wallet_id="));
+        assert_eq!(logged_error, offline, "at {now_ts}: {logs:?}");
+        assert!(!(offline && logged_sent), "at {now_ts}: {logs:?}");
+    }
+
+    assert_eq!(sender.html_alerts.lock().await.len(), 1);
+    assert_eq!(sender.plain_messages.lock().await.len(), 2); // watch reply + recovery
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn test_stopped_monitor_ends_the_process_with_an_error() {
+    let never = std::future::pending::<()>;
+
+    let panicking = tokio::spawn(async { panic!("synthetic monitor panic") });
+    let reason = run_until_stopped(panicking, never(), never()).await;
+    assert_eq!(reason, StopReason::MonitorStopped { panicked: true });
+    assert_eq!(reason.exit_code(), 1);
+
+    let returning = tokio::spawn(async {});
+    let reason = run_until_stopped(returning, never(), never()).await;
+    assert_eq!(reason, StopReason::MonitorStopped { panicked: false });
+    assert_eq!(reason.exit_code(), 1);
+
+    let reason = run_until_stopped(tokio::spawn(never()), never(), async {}).await;
+    assert_eq!(reason, StopReason::ShutdownSignal);
+    assert_eq!(reason.exit_code(), 0);
+}
+
+#[test]
+fn test_utc_timestamp_format() {
+    assert_eq!(format_utc_timestamp(0), "1970-01-01T00:00:00Z");
+    assert_eq!(format_utc_timestamp(1_709_210_096), "2024-02-29T12:34:56Z");
+    assert_eq!(format_utc_timestamp(1_798_761_599), "2026-12-31T23:59:59Z");
 }

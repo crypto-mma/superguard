@@ -17,7 +17,6 @@ import type { ChainId, MarketId } from './markets';
 export type DefenseActionKind = 'repay' | 'add_collateral';
 
 export const SIMULATION_STALE_MS = 60_000;
-export const DEFAULT_BUILDER_CODE = 'superguard';
 export const MAX_UINT256 = maxUint256;
 
 export const INK_TYDRO_POOL: Address = getAddress('0x2816cf15F6d2A220E789aA011D5EE4eB6c47FEbA');
@@ -290,26 +289,20 @@ export const MORPHO_ORACLE_ABI = parseAbi([
   'function price() external view returns (uint256)',
 ]);
 
-export function getBuilderCode(overrideCode?: string): string {
-  const fromOverride = overrideCode?.trim();
-  if (fromOverride) return fromOverride;
+/** Builder code issued to this deployment, or `null` when none is configured. */
+export function getBuilderCode(): string | null {
   const env = (import.meta as { env?: Record<string, string | undefined> }).env;
   const fromEnv = env?.VITE_SUPERGUARD_BUILDER_CODE?.trim();
-  return fromEnv && fromEnv.length > 0 ? fromEnv : DEFAULT_BUILDER_CODE;
+  return fromEnv || null;
 }
 
 /**
  * Generates an ERC-8021 Schema 0 data suffix via `ox/erc8021` Attribution.toDataSuffix.
  * Layout: [ascii_codes][codes_len:1B][schema_id:1B=0x00][marker:16B=0x8021*8].
+ * Returns empty data when there is no builder code.
  */
-export function encodeErc8021DataSuffix(codes?: readonly string[]): Hex {
-  const resolved = codes && codes.length > 0 ? [...codes] : [getBuilderCode()];
-  return Attribution.toDataSuffix({ codes: resolved });
-}
-
-export function appendErc8021Suffix(abiCalldata: Hex, codes?: readonly string[]): Hex {
-  const suffix = encodeErc8021DataSuffix(codes);
-  return concatHex([abiCalldata, suffix]);
+export function encodeErc8021DataSuffix(codes: readonly string[]): Hex {
+  return codes.length > 0 ? Attribution.toDataSuffix({ codes: [...codes] }) : '0x';
 }
 
 /**
@@ -384,10 +377,8 @@ export function encodeDefenseCalldata(input: DefenseTxBuildInput): EncodedDefens
   }
 
   const owner = getAddress(input.onBehalfOf);
-  const builderCodes =
-    input.builderCodes && input.builderCodes.length > 0
-      ? [...input.builderCodes]
-      : [getBuilderCode()];
+  const issuedCode = getBuilderCode();
+  const builderCodes = [...(input.builderCodes ?? (issuedCode ? [issuedCode] : []))];
 
   let token: TokenMeta;
   let functionName: 'repay' | 'supply' | 'supplyCollateral';

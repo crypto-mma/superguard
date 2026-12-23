@@ -27,6 +27,7 @@ import {
   encodeExactApproveCalldata,
   expireSimulationIfStale,
   fetchOnChainTokenPriceUsd,
+  getBuilderCode,
   isSimulationStale,
   markStateStaleOnInputChange,
   runDefenseSimulation,
@@ -120,6 +121,20 @@ describe('Stage 1 ERC-8021 encoding and Rust byte parity', () => {
       SAMPLE_OWNER,
       0,
     ]);
+  });
+
+  it('attaches no ERC-8021 suffix when no builder code is configured', () => {
+    expect(getBuilderCode()).toBeNull();
+    for (const action of ['repay', 'add_collateral'] as const) {
+      const tx = encodeDefenseCalldata({
+        marketId: 'morpho-cbbtc-usdc',
+        action,
+        exactAmount: 1_000_000n,
+        onBehalfOf: SAMPLE_OWNER,
+      });
+      expect(tx.builderCodes).toEqual([]);
+      expect(tx.fullCalldata).toBe(tx.abiCalldata);
+    }
   });
 
   it('encodes Base Morpho Blue repay and supplyCollateral with exact selectors and ERC-8021 suffix', () => {

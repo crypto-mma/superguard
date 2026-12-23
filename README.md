@@ -1,6 +1,6 @@
 # SuperGuard
 
-Non-custodial DeFi lending liquidation risk calculator, opt-in `ERC-8021` defense transaction drawer, and dry-run Rust keeper engine for **Base Morpho Blue** and **Ink Tydro**.
+Non-custodial DeFi lending liquidation risk calculator, opt-in defense transaction drawer, and dry-run Rust keeper engine for **Base Morpho Blue** and **Ink Tydro**.
 
 Check lending liquidation risk and compare Repay Debt vs Add Collateral (up to 40% less capital on standard markets) with no wallet needed to calculate.
 
@@ -10,9 +10,9 @@ Check lending liquidation risk and compare Repay Debt vs Add Collateral (up to 4
 | --- | --- |
 | Live App | [https://crypto-mma.github.io/superguard/](https://crypto-mma.github.io/superguard/) |
 | License | MIT ([LICENSE](./LICENSE)) |
-| Frontend Test Suite | `vitest` (`npm test`): **35/35 PASS** (Fable 5.2 math, `ERC-8021` Rust parity, exact approval, simulation & staleness guards) |
-| Rust Keeper Test Suite | `cargo test --release`: **19/19 PASS** (`tokio` + `alloy`, 3-tier hysteresis, G1-G5 hard guards, `ERC-8021` round-trip) |
-| Builder Attribution | `ERC-8021` Schema 0 tail suffix (`superguard` default, `ox/erc8021` + Rust byte-exact parity) |
+| Frontend Test Suite | `vitest` (`npm test`): **47/47 PASS** (Fable 5.2 math, `ERC-8021` Rust parity, exact approval, simulation & staleness guards) |
+| Rust Keeper Test Suite | `cargo test --release`: **51/51 PASS** (`tokio` + `alloy`, 3-tier hysteresis, G1-G5 hard guards, `ERC-8021` round-trip, Telegram alert bot) |
+| Builder Attribution | None today. No builder code has been issued to this project, so transactions carry no `ERC-8021` tag |
 | Protocol Fees | `$0` SuperGuard fee; calls official Base Morpho Blue and Ink Tydro contracts directly |
 
 ## Mainnet Contract Registry (Live Read-Only RPC Checked)
@@ -41,7 +41,7 @@ Supporting mainnet addresses:
                       v
 +--------------------------------------------+
 | 2. Opt-in Defense TX Drawer                |  src/lib/defenseTx.ts
-|    viem ABI encoding + ox/erc8021 suffix   |  src/components/DefenseTxDrawer.tsx
+|    viem ABI encoding                       |  src/components/DefenseTxDrawer.tsx
 |    EIP-1193 eth_call / eth_estimateGas     |  Exact approval, 60s stale gate
 +---------------------+----------------------+
                       | Shared Fable 5.2 math & byte-exact ERC-8021 Schema 0 spec
@@ -58,7 +58,7 @@ Supporting mainnet addresses:
 | Component | Path | What It Does |
 | --- | --- | --- |
 | **Fable 5.2 Calculator & Share Cards** | `src/lib/math.ts`, `src/lib/markets.ts`, `src/components/ShareCard.tsx` | Computes Health Factor, drop buffer, 5-day and 20-day discrete-monitoring liquidation probability, and Repay vs Add Collateral capital delta. Exports dark `16:9` (`2400x1350`) and `4:5` (`2160x2700`) PNG result cards locally with bundled Pretendard and JetBrains Mono fonts. Syncs full state to URL query params with EN/KO copy. |
-| **Opt-in Defense TX Drawer** | `src/lib/defenseTx.ts`, `src/components/DefenseTxDrawer.tsx` | Builds direct calldata for canonical Ink Tydro (`repay`, `supply`) and Base Morpho Blue (`repay`, `supplyCollateral`) contracts using `viem` and appends the `ox/erc8021` Schema 0 builder suffix. Runs live `eth_chainId`, ERC-20 `balanceOf`/`allowance`, on-chain oracle price lookup, `eth_call`, and `eth_estimateGas` simulation before enabling wallet signing. |
+| **Opt-in Defense TX Drawer** | `src/lib/defenseTx.ts`, `src/components/DefenseTxDrawer.tsx` | Builds direct calldata for canonical Ink Tydro (`repay`, `supply`) and Base Morpho Blue (`repay`, `supplyCollateral`) contracts using `viem`. Runs live `eth_chainId`, ERC-20 `balanceOf`/`allowance`, on-chain oracle price lookup, `eth_call`, and `eth_estimateGas` simulation before enabling wallet signing. |
 | **Rust Keeper (`superguard-keeper`)** | `crates/superguard-keeper/` | Dry-run `tokio` + `alloy` (`#![forbid(unsafe_code)]`) defense engine implementing Fable 5.2 3-tier hysteresis (`Tier 1 Alert` HF <= 1.35 / 1.07 E-Mode or 5d risk >= 10%; `Tier 2 Auto-Defend` HF <= 1.20 / 1.04 E-Mode sustained 2 consecutive blocks or >= 15s; `Tier 3 Emergency` HF <= 1.08 / 1.02 E-Mode immediate) and 5 hard safety guards (G1-G5). |
 
 ### Rust Keeper 5 Hard Safety Guards (G1-G5)
@@ -84,10 +84,9 @@ SuperGuard enforces the following non-custodial invariants in code and automated
 
 ## Base Builder Code Attribution (`ERC-8021`)
 
-SuperGuard appends an `ERC-8021` Schema 0 tail suffix (`[ascii_codes][codes_len:1B][0x00][0x8021 * 8]`) to every defense transaction via `ox/erc8021` (`Attribution.toDataSuffix`) in the browser and `superguard_keeper::erc8021` in Rust, checked for byte-for-byte parity in `src/lib/__tests__/defenseTx.test.ts` and `crates/superguard-keeper/tests/keeper_tests.rs`.
+No builder code has been issued to this project, so the live app attaches no `ERC-8021` tag and its transactions are not attributed to anyone.
 
-- Default builder code: `superguard`
-- Override with a registered Base Builder Dashboard code at build time:
+The code can append a Schema 0 tail suffix (`[ascii_codes][codes_len:1B][0x00][0x8021 * 8]`) via `ox/erc8021` in the browser, checked for byte-for-byte parity with `superguard_keeper::erc8021` in Rust. It does so only when a registered code is set at build time:
 
 ```bash
 VITE_SUPERGUARD_BUILDER_CODE=your_base_builder_code npm run build
@@ -127,21 +126,23 @@ Snapshot date: **2026-12-18 KST**
 
 ## Telegram HF Alert Bot (`@SuperGuardAlertBot`)
 
+**Free test service.** The bot runs on one computer. Alerts can be late or missed, so do not rely on it as your only protection.
+
 Message `@SuperGuardAlertBot` with `/watch <0x_addr> <ink|base> <market_slug> [hf<threshold>]` to monitor a public Ink Tydro or Base Morpho Blue position (read-only, no wallet connect, no signing, max 5 positions per chat, `/status` to inspect, `/stop` to stop).
 Run the tokenless read-only self-check locally with `cargo run --release --bin tg_alert_bot -- --self-check` (verifies Ink Tydro + Base Morpho Blue public RPC reads, atomic state persistence, and token redaction with zero Telegram API calls).
-To run the live long-polling runner locally, export `TELEGRAM_BOT_TOKEN` in your shell and run `cargo run --release --bin tg_alert_bot` (optional `SUPERGUARD_STATE_PATH`, default `./superguard-tg-state.json`).
+To run your own copy, export `TELEGRAM_BOT_TOKEN` in your shell and run `cargo run --release --bin tg_alert_bot`. Set the state file with `--state-file <path>` or `SUPERGUARD_STATE_PATH` (default `./superguard-tg-state.json`). The process exits with an error if its monitoring loop stops, so run it under a service manager that restarts it.
 
 ## Development & Verification
 
 ```bash
-# Frontend: calculator, PNG card export, and opt-in ERC-8021 drawer
+# Frontend: calculator, PNG card export, and opt-in transaction drawer
 npm install
-npm test              # 35/35 vitest tests
+npm test              # 47/47 vitest tests
 npm run build         # TypeScript check + production Vite bundle
 npm run dev           # Local dev server
 
 # Rust keeper crate: Fable 5.2 hysteresis, G1-G5 guards, ERC-8021, live RPC check
-cargo test --release                          # 19/19 integration tests
+cargo test --release                          # 51/51 integration tests
 cargo clippy --all-targets -- -D warnings     # Zero clippy warnings
 cargo run --release --bin rpc_check           # Live read-only Base & Ink RPC check
 ```

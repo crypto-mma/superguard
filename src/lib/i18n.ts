@@ -341,8 +341,9 @@ const EN_COPY: CopySet = {
     maxLtvText
       ? `Market parameters (Snapshot 2026-12-18 KST): Max LTV ${maxLtvText}, ${thresholdLabel} ${ltPct}, Liquidation penalty ${penaltyText}.`
       : `Market parameters (Snapshot 2026-12-18 KST): ${thresholdLabel} ${ltPct}, Liquidation incentive (LIF) ${penaltyText}.`,
-  tgCardTitle: 'Free Telegram alert when HF drops',
-  tgCardDesc: 'We watch this position read-only and message you. No wallet connection, no signing.',
+  tgCardTitle: 'Telegram alert when HF drops (free test)',
+  tgCardDesc:
+    'This is a free test service that runs on one computer. Alerts can be late or missed, so do not rely on it as your only protection. It only reads public data: no wallet connection, no signing.',
   tgPreviewBadge: 'Preview',
   tgAddressLabel: 'Public address',
   tgAddressPlaceholder: '0x\u2026 (public address)',
@@ -354,7 +355,7 @@ const EN_COPY: CopySet = {
   tgCopyCommandBtn: 'Copy /watch command',
   tgCopiedBtn: 'Copied',
   tgOpenBotLink: (handle) => `Open @${handle} \u203A`,
-  tgCardFooter: 'Checks every 15s to 5 min based on HF. Stop anytime with /stop. Not financial advice.',
+  tgCardFooter: 'Stop anytime with /stop. Not financial advice.',
   tgDismissStripLabel: 'Dismiss alert notice',
 };
 
@@ -542,8 +543,9 @@ const KO_COPY: CopySet = {
     maxLtvText
       ? `마켓 파라미터 (스냅샷 2026-12-18 KST): Max LTV ${maxLtvText}, ${thresholdLabel} ${ltPct}, 청산 페널티 ${penaltyText}.`
       : `마켓 파라미터 (스냅샷 2026-12-18 KST): ${thresholdLabel} ${ltPct}, 청산 인센티브(LIF) ${penaltyText}.`,
-  tgCardTitle: 'HF가 내려가면 텔레그램으로 알려 드려요',
-  tgCardDesc: '이 포지션을 읽기만 하고 알림만 보내요. 지갑 연결도 서명도 없어요.',
+  tgCardTitle: 'HF가 내려가면 텔레그램 알림 (무료 시험 서비스)',
+  tgCardDesc:
+    '컴퓨터 한 대로 운영하는 무료 시험 서비스예요. 알림이 늦거나 오지 않을 수 있으니 이 알림에만 의지하지 마세요. 공개 정보를 읽기만 하고, 지갑 연결도 서명도 없어요.',
   tgPreviewBadge: '미리보기',
   tgAddressLabel: '공개 지갑 주소',
   tgAddressPlaceholder: '0x\u2026 (공개 지갑 주소)',
@@ -555,7 +557,7 @@ const KO_COPY: CopySet = {
   tgCopyCommandBtn: '/watch 명령어 복사',
   tgCopiedBtn: '복사됨',
   tgOpenBotLink: (handle) => `@${handle} 열기 \u203A`,
-  tgCardFooter: 'HF에 따라 15초~5분 간격으로 확인해요. /stop으로 언제든 중지할 수 있어요. 투자 조언 아님.',
+  tgCardFooter: '/stop으로 언제든 중지할 수 있어요. 투자 조언 아님.',
   tgDismissStripLabel: '경보 안내 닫기',
 };
 

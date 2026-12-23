@@ -846,33 +846,35 @@ export function DefenseTxDrawer({
               </dd>
             </div>
 
-            {/* 5. Builder code */}
-            <div className="py-1.5 lg:py-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowBuilderCode}</dt>
-                <dd className="flex items-center justify-end gap-1.5 text-right font-medium text-[#191F28]">
-                  <span>{copy.drawerBuilderCodeTag}</span>
-                  <button
-                    type="button"
-                    id="builder-code-info-btn"
-                    aria-expanded={builderInfoOpen}
-                    onClick={() => setBuilderInfoOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-[#6B7684] transition-colors hover:bg-[#F2F4F6] hover:text-[#191F28]"
-                  >
-                    <InfoIcon className="h-3.5 w-3.5" />
-                    <span>{copy.drawerBuilderCodeInfoBtn}</span>
-                  </button>
-                </dd>
-              </div>
-              {builderInfoOpen && (
-                <div className="mt-2 rounded-lg border border-[#E5E8EB] bg-[#F8F9FB] px-3 py-2 text-[12px] leading-relaxed text-[#6B7684]">
-                  <p>{copy.drawerBuilderCodeDesc}</p>
-                  <p className="font-mono-code mt-1 text-[11px] text-[#4B5563]">
-                    code: {builderCode} · schema 0 · 0x8021
-                  </p>
+            {/* 5. Builder code (only when one is configured) */}
+            {builderCode && (
+              <div className="py-1.5 lg:py-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="shrink-0 text-[#6B7684]">{copy.drawerRowBuilderCode}</dt>
+                  <dd className="flex items-center justify-end gap-1.5 text-right font-medium text-[#191F28]">
+                    <span>{copy.drawerBuilderCodeTag}</span>
+                    <button
+                      type="button"
+                      id="builder-code-info-btn"
+                      aria-expanded={builderInfoOpen}
+                      onClick={() => setBuilderInfoOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-[#6B7684] transition-colors hover:bg-[#F2F4F6] hover:text-[#191F28]"
+                    >
+                      <InfoIcon className="h-3.5 w-3.5" />
+                      <span>{copy.drawerBuilderCodeInfoBtn}</span>
+                    </button>
+                  </dd>
                 </div>
-              )}
-            </div>
+                {builderInfoOpen && (
+                  <div className="mt-2 rounded-lg border border-[#E5E8EB] bg-[#F8F9FB] px-3 py-2 text-[12px] leading-relaxed text-[#6B7684]">
+                    <p>{copy.drawerBuilderCodeDesc}</p>
+                    <p className="font-mono-code mt-1 text-[11px] text-[#4B5563]">
+                      code: {builderCode} · schema 0 · 0x8021
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* 6. SuperGuard fee */}
             <div className="flex items-center justify-between gap-3 py-1.5 lg:py-2.5">

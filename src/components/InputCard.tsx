@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { CopySet } from '../lib/i18n';
 import {
   getMarketsByChain,
@@ -182,9 +183,14 @@ export function InputCard({
             type="text"
             inputMode="decimal"
             value={collateralText}
-            onFocus={() => {
-              setEditingField('collateral');
-              setCollateralText(collateralUsd === 0 ? '' : String(Math.round(collateralUsd)));
+            onFocus={(e) => {
+              const input = e.currentTarget;
+              // Render the raw number first: changing the value drops the Tab selection.
+              flushSync(() => {
+                setEditingField('collateral');
+                setCollateralText(collateralUsd === 0 ? '' : String(Math.round(collateralUsd)));
+              });
+              input.select();
             }}
             onBlur={() => {
               setEditingField(null);
@@ -222,9 +228,14 @@ export function InputCard({
             type="text"
             inputMode="decimal"
             value={debtText}
-            onFocus={() => {
-              setEditingField('debt');
-              setDebtText(debtUsd === 0 ? '' : String(Math.round(debtUsd)));
+            onFocus={(e) => {
+              const input = e.currentTarget;
+              // Render the raw number first: changing the value drops the Tab selection.
+              flushSync(() => {
+                setEditingField('debt');
+                setDebtText(debtUsd === 0 ? '' : String(Math.round(debtUsd)));
+              });
+              input.select();
             }}
             onBlur={() => {
               setEditingField(null);
